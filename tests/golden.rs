@@ -3,6 +3,11 @@
 //! Läuft ohne Modellverzeichnis als übersprungener Test, damit
 //! `cargo test --workspace` ohne die (nicht eingecheckten) Gewichte baut.
 
+// `test-util` kommt aus der Selbst-Dev-Dependency dieses Repositories. Cargo
+// entfernt path-only Dev-Dependencies beim Paketieren; ohne das Feature muss
+// diese Datei trotzdem kompilieren.
+#![cfg(feature = "test-util")]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

@@ -156,7 +156,7 @@ Ukrainian text is enough:
 
 ```sh
 cargo run --release --example read_text -- \
-    --file examples/lina.txt --lang uk --out lina.wav
+    --file examples/ukrainian-long.txt --lang uk --out ukrainian-long.wav
 ```
 
 Voices: `ukr_igor`, `ukr_roman`. The accentor is imperfect (it is a per-word
@@ -182,7 +182,7 @@ Python `silero-stress` package, for a `v5_cis_ext` export without the bundled
 accentor or for checking the Rust accentor:
 
 ```sh
-uv run scripts/stress_uk.py examples/lina.txt -o /tmp/lina_stressed.txt
+uv run scripts/stress_uk.py examples/ukrainian-long.txt -o /tmp/ukrainian_stressed.txt
 ```
 
 The Rust text frontend maps typographic apostrophes to `'` and keeps `!`, `'` and
@@ -226,6 +226,7 @@ uv run scripts/export_accentor_uk.py
 
 ```sh
 cargo test                                    # unit tests; goldens skip without the model
+cargo test --features test-util               # published crate: compiles the golden tests
 cargo test --release --test golden            # 34 sentences against the Python reference
 cargo test --release --no-default-features --test golden   # same suite on the CPU
 cargo test --release --no-default-features --features accelerate --test golden
@@ -243,7 +244,7 @@ make lint-rust                                    # clippy, default, CPU and Acc
 make check                                        # lint + release tests on Metal, CPU and Accelerate
 ```
 
-Set `SILERO_REQUIRE_GOLDEN=1` to fail instead of skipping when the model is missing, and to make a debug build fail instead of skipping the golden test. Golden tests run on the default device (Metal on macOS); `--no-default-features` pins the CPU path; `--features accelerate` runs the CPU path through Apple's BLAS. Compare the runs before changing tolerances.
+Set `SILERO_REQUIRE_GOLDEN=1` to fail instead of skipping when the model is missing, and to make a debug build fail instead of skipping the golden test. Golden tests run on the default device (Metal on macOS); `--no-default-features` pins the CPU path; `--features accelerate` runs the CPU path through Apple's BLAS. Compare the runs before changing tolerances. The golden test files are gated with `#![cfg(feature = "test-util")]`; the repository enables the feature through its self dev-dependency, while a published crate lets Cargo drop that path-only dependency, so use `--features test-util` there.
 
 Golden tests compare token IDs exactly, per-stage tensors within 1e-4…5e-3 (shapes must
 match) and audio within 5e-3. On Metal, `backbone` uses 5e-3 (measured 3.7e-3) and `mag`

@@ -27,7 +27,19 @@ rust-version = "1.88"
 description = "Silero v5 TTS in Rust (candle): v5_ru, v5_cis_ext and v5_cis_base_nostress"
 license = "CC-BY-NC-SA-4.0"
 readme = "README.md"
+repository = "https://github.com/schamane/silero-v5-candle-rs"
+documentation = "https://docs.rs/silero-v5-candle-rs"
+keywords = ["tts", "text-to-speech", "speech-synthesis", "silero", "candle"]
+categories = ["multimedia::audio"]
+# Agenten-Anweisungen und der lokale Registry-Cooldown gehören nicht ins Paket.
+exclude = ["AGENTS.md", "CLAUDE.md", ".cargo/", ".github/"]
 publish = false
+
+# docs.rs braucht nur den Linux-Zielpfad; die Metal-/BLAS-Pfade sind
+# plattformspezifisch und für die Dokumentation nicht nötig.
+[package.metadata.docs.rs]
+default-target = "x86_64-unknown-linux-gnu"
+targets = []
 
 [features]
 default = ["metal"]

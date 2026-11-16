@@ -9,9 +9,9 @@
 Dieses Skript nutzt den ukrainischen Akzentor aus `silero-stress` und gibt den
 markierten Text aus. Danach mit `read_text` synthetisieren:
 
-    uv run scripts/stress_uk.py examples/lina.txt > /tmp/lina_stressed.txt
+    uv run scripts/stress_uk.py examples/ukrainian-long.txt > /tmp/ukrainian_stressed.txt
     target/release/examples/read_text \\
-        --file /tmp/lina_stressed.txt --lang uk --out lina.wav
+        --file /tmp/ukrainian_stressed.txt --lang uk --out ukrainian-long.wav
 """
 
 import argparse

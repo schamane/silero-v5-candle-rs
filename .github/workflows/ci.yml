@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Ensure ripgrep
+        run: command -v rg >/dev/null || brew install ripgrep
+      - run: cargo fmt --all -- --check
+      - run: make lint-rust
+      - run: make test-debug
+      - run: make check-docs
+      - run: make check-linux
+      - run: cargo package

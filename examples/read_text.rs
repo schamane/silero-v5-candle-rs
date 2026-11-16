@@ -2,7 +2,7 @@
 //!
 //! ```sh
 //! cargo run --release --example read_text -- \
-//!     --file examples/lina.txt --lang uk --out lina.wav
+//!     --file examples/ukrainian-long.txt --lang uk --out ukrainian-long.wav
 //! ```
 //!
 //! `--lang ru` nutzt `models/silero-v5-ru` (Akzentor setzt die Betonung selbst),

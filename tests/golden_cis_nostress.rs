@@ -4,6 +4,10 @@
 //! `silero-stress` und rechnet dann die 48-kHz-Pipeline. Genau diese Reihenfolge
 //! prüft der Test. Ohne Modellverzeichnis wird er übersprungen.
 
+// Siehe `tests/golden.rs`: das Feature kommt aus der Selbst-Dev-Dependency und
+// fehlt im veröffentlichten Paket.
+#![cfg(feature = "test-util")]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

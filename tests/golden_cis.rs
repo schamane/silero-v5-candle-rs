@@ -3,6 +3,10 @@
 //! Der Export liegt unter `models/silero-v5-cis-ext/` und ist wie alle
 //! Modellgewichte nicht eingecheckt. Ohne Verzeichnis wird der Test übersprungen.
 
+// Siehe `tests/golden.rs`: das Feature kommt aus der Selbst-Dev-Dependency und
+// fehlt im veröffentlichten Paket.
+#![cfg(feature = "test-util")]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

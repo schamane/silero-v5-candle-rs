@@ -77,7 +77,7 @@ Config (`src/config.rs`): `MAX_POSITIONS = 5000` is the only fixed architecture 
 
 ## 5 Tests and verification
 
-- `cargo test` runs the unit tests. Golden tests skip in debug builds and without the model, with a visible `SKIP:` line on stderr (A-60).
+- `cargo test` runs the unit tests. Golden tests skip in debug builds and without the model, with a visible `SKIP:` line on stderr (A-60). The golden test files are gated with `#![cfg(feature = "test-util")]`: the repository enables the feature through its self dev-dependency, while a published package (where Cargo drops path-only dev-dependencies) compiles them as empty test binaries. Run them from a published package with `cargo test --features test-util`.
 - `cargo test --release --test golden` compares all 34 sentences (`baya` in every sentence; ids 0–4 also with kseniya, xenia, aidar and eugene, the `voices` list in `tests/golden.rs`) plus `HomoSolver` logits.
 - `cargo test --release --test golden_cis` compares one Ukrainian sentence with `ukr_mykyta`: `sequence` and `dur` exact, tensors and audio within the same tolerances. The sentence carries explicit `+` marks; the accentor (when bundled) must leave them unchanged. The Ukrainian accentor is gated by the voice prefix, so `kaz_*`/`tat_*` in the same package are untouched.
 - `cargo test --release --test golden_cis_nostress` compares 2 sentences of `v5_cis_base_nostress` with the Python accentor: `prepared`, `accented`, `sequence` and `dur` exact. The acoustic stages use the same tolerances; the ConvNeXt output uses `5e-3 + 1e-3·|expected|` and the magnitude `5e-3 + 5e-3·|expected|` because a 1e-5 mel difference amplifies there. `cos`/`sin` use 2.5e-2 (phase of low-magnitude bins). Audio stays within 5e-3; the measured maximum is 6.5e-4.
