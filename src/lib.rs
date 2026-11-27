@@ -442,6 +442,9 @@ impl Silero {
     /// `stress_dict.tsv` aus dem Modellverzeichnis, danach der Akzentor. Die Stimme
     /// entscheidet nur, ob ein paketgebundener ukrainischer Akzentor läuft.
     ///
+    /// Die Ausgabe setzt `+` vor den betonten Vokal (`он+а`, `он+и`) und ersetzt `е`
+    /// durch `ё`, wo das Modell es setzt.
+    ///
     /// Für längeren Text zuerst mit [`split_chunks`] teilen; die Betonung ist wie bei
     /// [`Silero::synthesize_text`] chunkweise.
     ///

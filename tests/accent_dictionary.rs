@@ -63,4 +63,12 @@ fn accent_text_uses_dictionary_and_keeps_explicit_marks() {
         explicit.contains("прив+ет"),
         "explizite Marke verloren: {explicit:?}"
     );
+
+    let pronouns = model
+        .accent_text("Они настолько сексуальны, а она — нет.", "baya")
+        .expect("Betonung");
+    assert!(
+        pronouns.contains("он+и") && pronouns.contains("он+а"),
+        "он-Form falsch betont: {pronouns:?}"
+    );
 }

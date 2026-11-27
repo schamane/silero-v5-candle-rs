@@ -188,10 +188,11 @@ impl Accentor {
             return accentuate_exception(&word.raw, *exc_stress, *exc_yo, have_stress);
         }
         if !word.have_stress()
-            && let Some(stress) = self
-                .dictionary
-                .as_ref()
-                .and_then(|dictionary| dictionary.stress(&clean_word))
+            && let Some(stress) = checked_stress(&clean_word).or_else(|| {
+                self.dictionary
+                    .as_ref()
+                    .and_then(|dictionary| dictionary.stress(&clean_word))
+            })
         {
             let stress = i32::try_from(stress).unwrap_or(i32::MAX);
             return accentuate_exception(&word.raw, stress, -1, false);
@@ -344,6 +345,19 @@ impl WordCase {
     }
 }
 
+/// Geprüfte Betonungen für Formen, bei denen Modell oder Wörterbuch falsch liegen.
+///
+/// Rückgabe ist der 0-basierte Zeichenindex des betonten Vokals. Die он-Formen sind
+/// eindeutig; die Wiktionary-Tabelle speichert für `они` aber Position 1 (Betonung auf
+/// `о`) statt 3 (Betonung auf `и`). Die Prüfung steht vor `stress_dict.tsv`, damit eine
+/// generierte Datei die richtige Modellvorhersage nicht mit dieser Zeile überschreibt.
+fn checked_stress(word: &str) -> Option<usize> {
+    match word {
+        "она" | "оно" | "они" => Some(2),
+        _ => None,
+    }
+}
+
 fn get_positions(
     word: &[char],
     stressed_vowel_ids: &[i32],
@@ -412,5 +426,28 @@ fn accentuate_exception(
             raw.insert(exc_stress as usize, '+');
         }
         raw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_stress_marks_the_on_paradigm() {
+        for (word, expected) in [("она", "он+а"), ("оно", "он+о"), ("они", "он+и")]
+        {
+            let stress = checked_stress(word).expect("Form ist geprüft");
+            let stress = i32::try_from(stress).expect("Index passt in i32");
+            let chars: Vec<char> = word.chars().collect();
+            let accented = accentuate_exception(&chars, stress, -1, false);
+            assert_eq!(
+                accented.iter().collect::<String>(),
+                expected,
+                "Betonung für {word}"
+            );
+        }
+        assert_eq!(checked_stress("он"), None);
+        assert_eq!(checked_stress("они-то"), None);
     }
 }

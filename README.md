@@ -95,12 +95,15 @@ uv run scripts/export_stress_dict.py /tmp/stress-data/ru-stress-dict.gz \
 ```
 
 The dictionary takes precedence over the n-gram heads but not over the package's
-`exceptions.tsv` or explicit `+` marks. On the 60-sentence stress benchmark it
-raises the Rust accentor from 331/335 to 335/335 and from 56/60 to 60/60 exact
-sentences. The source data is CC BY-SA 4.0; the file is not part of the repo.
+`exceptions.tsv`, explicit `+` marks or the checked `она`/`оно`/`они` forms (the
+Wiktionary table stores `они` at the first vowel; the accentor corrects it). On
+the 60-sentence stress benchmark it raises the Rust accentor from 331/335 to
+335/335 and from 56/60 to 60/60 exact sentences. The source data is CC BY-SA 4.0;
+the file is not part of the repo.
 
-`Silero::accent_text(text, voice)` exposes the same stress stage without
-synthesizing audio, for A/B tests. Context homographs are handled where the
+`Silero::accent_text(text, voice)` marks stress with `+` **before** the stressed
+vowel (`он+а`, `он+и`) and exposes the same stress stage without synthesizing
+audio, for A/B tests. Context homographs are handled where the
 package's classifier is insufficient: `на двери` uses the prepositional
 `двер+и` (the genitive/dative `дв+ери` is kept after `у`/`к`).
 
