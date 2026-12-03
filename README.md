@@ -258,8 +258,11 @@ already pass unchanged. Metal and CPU audio differ by at most 1.6e-5 on a short
 text, 2.1e-4 on a long text and 2.8e-4 over the corpus (about 9 int16 LSB; test tolerance
 1e-3 in `tests/metal_vs_cpu.rs`); Accelerate vs. pure CPU differs by at most 2.2e-3
 over the 34-sentence corpus. The largest measured audio difference is 2.9e-3 (sentence 4,
-aidar); sentence 33 is about 3.9e-5. Sentence 33 covers the padding path with two homographs
-of different BERT token counts. For `v5_cis_base_nostress`, the ConvNeXt and magnitude
+aidar); sentence 33 is about 3.9e-5. Sentence 33 covers the multi-homograph path.
+`HomoSolver::forward` masks padding; because each batch row marks the same sentence,
+its rows have equal BERT token counts and the mask is all ones, so the padding path is
+covered separately by the `padded_rows_match_single_rows` unit test. For
+`v5_cis_base_nostress`, the ConvNeXt and magnitude
 intermediates use scaled tolerances because a 1e-5 mel difference amplifies to ~5e-3; the
 same Rust backbone on Python's mel differs by only 1e-4, and the measured audio difference
 is 6.5e-4. The accentor compares logits with a relative term and exact accented

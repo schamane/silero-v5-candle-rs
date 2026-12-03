@@ -144,17 +144,10 @@ impl HomoSolver {
             let pred = self.context_override(sentence, found).unwrap_or(pred);
             let start = found.start as i32 + offset;
             let end = found.end as i32 + offset;
-            let Some((replacement, stress_inserted)) =
-                self.variant_replacement(found, pred, options)
-            else {
+            let Some(replacement) = self.variant_replacement(found, pred, options)? else {
                 continue;
             };
-            if stress_inserted {
-                offset += 1;
-            }
-            if start >= 0 && (end as usize) <= result.len() {
-                result.splice(start as usize..end as usize, replacement);
-            }
+            offset = splice_replacement(&mut result, start, end, replacement, offset);
         }
         Ok(result)
     }
@@ -186,22 +179,33 @@ impl HomoSolver {
             .and_then(|index| u32::try_from(index).ok())
     }
 
-    /// Ersatz für `found` nach Variante `pred` seines Wörterbucheintrags. Das Flag
-    /// meldet, ob eine Betonungsmarke `+` eingefügt wurde (verschiebt spätere Spannen).
+    /// Ersatz für `found` nach Variante `pred` seines Wörterbucheintrags.
     /// `None`, wenn die Variante oder ihre Betonungsmarke fehlt.
+    ///
+    /// # Errors
+    ///
+    /// Gibt einen Fehler zurück, wenn die Variante ohne `+` nicht genauso viele
+    /// Zeichen hat wie das Wort im Satz. Eine stillschweigend gekürzte Ersetzung
+    /// würde die Spannen der folgenden Treffer verschieben.
     fn variant_replacement(
         &self,
         found: &Found,
         pred: u32,
         options: AccentOptions,
-    ) -> Option<(Vec<char>, bool)> {
+    ) -> Result<Option<Vec<char>>> {
         let AccentOptions {
             put_stress,
             put_yo,
             stress_single_vowel,
         } = options;
         let key = found.word.iter().collect::<String>().to_lowercase();
-        let variant = self.homodict.get(&key)?.get(pred as usize)?;
+        let Some(variant) = self
+            .homodict
+            .get(&key)
+            .and_then(|variants| variants.get(pred as usize))
+        else {
+            return Ok(None);
+        };
         let mut word_pred: Vec<char> = if put_yo {
             variant.chars().collect()
         } else {
@@ -214,26 +218,17 @@ impl HomoSolver {
             .iter()
             .filter(|ch| crate::text::accentor::is_vowel(**ch))
             .count();
-        let stress_idx = word_pred.iter().position(|ch| *ch == '+')?;
+        let Some(stress_idx) = word_pred.iter().position(|ch| *ch == '+') else {
+            return Ok(None);
+        };
         word_pred.retain(|ch| *ch != '+');
-        let mut replacement: Vec<char> = found
-            .word
-            .iter()
-            .zip(&word_pred)
-            .map(|(original, predicted)| {
-                if original.is_lowercase() {
-                    predicted.to_lowercase().next().unwrap_or(*predicted)
-                } else {
-                    predicted.to_uppercase().next().unwrap_or(*predicted)
-                }
-            })
-            .collect();
+        let mut replacement = with_case(&found.word, &word_pred, variant)?;
         let insert_stress =
             (n_vowels > 1 || stress_single_vowel) && put_stress && stress_idx <= replacement.len();
         if insert_stress {
             replacement.insert(stress_idx, '+');
         }
-        Some((replacement, insert_stress))
+        Ok(Some(replacement))
     }
 
     /// Logits für alle Homographen eines Satzes, `None` ohne Treffer.
@@ -318,9 +313,16 @@ impl HomoSolver {
             Tensor::from_vec(flat, (batch, max_len), device).map_err(stage("homosolver"))?;
         let token_types =
             Tensor::zeros((batch, max_len), DType::U32, device).map_err(stage("homosolver"))?;
+        // Maskiert die Pad-Positionen, damit kurze Zeilen nicht auf ihr Padding achten.
+        let mut attention = vec![0u32; batch * max_len];
+        for (row, ids) in ids_batch.iter().enumerate() {
+            attention[row * max_len..row * max_len + ids.len()].fill(1);
+        }
+        let attention_mask =
+            Tensor::from_vec(attention, (batch, max_len), device).map_err(stage("homosolver"))?;
         let hidden = self
             .bert
-            .forward(&input_ids, &token_types, None)
+            .forward(&input_ids, &token_types, Some(&attention_mask))
             .map_err(stage("bert"))?;
 
         // Je Zeile eine Gewichtsmatrix (2, max_len): Zeile 0 wählt das Marker-Token,
@@ -382,6 +384,49 @@ fn values(tensor: &Tensor) -> Result<Vec<f32>> {
         .map_err(stage("homosolver"))
 }
 
+/// Überträgt die Groß-/Kleinschreibung von `original` auf die Wörterbuchvariante
+/// ohne `+`. Beide müssen gleich lang sein; sonst würde `zip` die Ersetzung
+/// stillschweigend kürzen.
+fn with_case(original: &[char], predicted: &[char], variant: &str) -> Result<Vec<char>> {
+    if original.len() != predicted.len() {
+        return Err(Error::model_msg(format!(
+            "homodict.json: Variante {variant:?} hat {} Zeichen, das Wort {:?} aber {}",
+            predicted.len(),
+            original.iter().collect::<String>(),
+            original.len()
+        )));
+    }
+    Ok(original
+        .iter()
+        .zip(predicted)
+        .map(|(original, predicted)| {
+            if original.is_lowercase() {
+                predicted.to_lowercase().next().unwrap_or(*predicted)
+            } else {
+                predicted.to_uppercase().next().unwrap_or(*predicted)
+            }
+        })
+        .collect())
+}
+
+/// Ersetzt `start..end` in `result` und gibt den um die tatsächliche Längendifferenz
+/// verschobenen Offset zurück. Liegt die Spanne außerhalb, bleibt alles unverändert.
+fn splice_replacement(
+    result: &mut Vec<char>,
+    start: i32,
+    end: i32,
+    replacement: Vec<char>,
+    offset: i32,
+) -> i32 {
+    let delta = replacement.len() as i32 - (end - start);
+    if start >= 0 && (end as usize) <= result.len() {
+        result.splice(start as usize..end as usize, replacement);
+        offset + delta
+    } else {
+        offset
+    }
+}
+
 /// Das Wort direkt vor `start`, ohne dazwischenliegende Leerzeichen; `None`, wenn
 /// ein Satzzeichen oder der Satzanfang davor liegt.
 fn previous_word(sentence: &[char], start: usize) -> Option<Vec<char>> {
@@ -413,4 +458,131 @@ fn is_pattern_char(ch: char) -> bool {
 /// Kyrillische Buchstaben in beiden Groß-/Kleinschreibungen.
 fn is_cyrillic(ch: char) -> bool {
     matches!(ch, 'а'..='я' | 'ё' | 'А'..='Я' | 'Ё')
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct ModelConfig {
+        bert: BertConfig,
+        tokenizer: TokenizerConfig,
+    }
+
+    fn load_solver() -> Option<HomoSolver> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v5-ru");
+        if !dir.join("homosolver.safetensors").is_file() {
+            if std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some() {
+                panic!(
+                    "SILERO_REQUIRE_GOLDEN gesetzt, aber {} fehlt",
+                    dir.display()
+                );
+            }
+            eprintln!(
+                "SKIP: {} fehlt; Homosolver-Tests übersprungen",
+                dir.display()
+            );
+            return None;
+        }
+        let text = std::fs::read_to_string(dir.join("config.json")).expect("config.json lesbar");
+        let config: ModelConfig = serde_json::from_str(&text).expect("config.json gültig");
+        Some(
+            HomoSolver::load(&dir, &Device::Cpu, &config.bert, &config.tokenizer)
+                .expect("HomoSolver lädt"),
+        )
+    }
+
+    fn marked_row(solver: &HomoSolver, text: &str) -> (Vec<u32>, usize, usize) {
+        let sentence: Vec<char> = text.chars().collect();
+        let matches = solver.find_matches(&sentence);
+        assert_eq!(
+            matches.len(),
+            1,
+            "{text:?} muss genau einen Homographen haben"
+        );
+        let (mut ids, starts, ends) = solver.batch(&sentence, &matches).expect("Batch");
+        (ids.remove(0), starts[0], ends[0])
+    }
+
+    /// `forward` akzeptiert beliebige Zeilen. Ohne Maske nimmt eine kurze Zeile ihre
+    /// Pad-Tokens an der Attention teil; ihre Logits hängen dann von der längsten
+    /// Zeile im Batch ab. Die Maske muss diese Abhängigkeit entfernen.
+    #[test]
+    fn padded_rows_match_single_rows() {
+        let Some(solver) = load_solver() else {
+            return;
+        };
+        let (short_ids, short_start, short_end) = marked_row(&solver, "Замок лежит рядом.");
+        let (long_ids, long_start, long_end) = marked_row(&solver, "Антитела защищают организм.");
+        assert_ne!(
+            short_ids.len(),
+            long_ids.len(),
+            "der Test braucht Zeilen mit ungleicher Länge"
+        );
+        let ids = vec![short_ids, long_ids];
+        let starts = vec![short_start, long_start];
+        let ends = vec![short_end, long_end];
+        let batched = values(&solver.forward(&ids, &starts, &ends).expect("Batch-Logits"))
+            .expect("Logits lesbar");
+        for row in 0..ids.len() {
+            let single = values(
+                &solver
+                    .forward(
+                        std::slice::from_ref(&ids[row]),
+                        std::slice::from_ref(&starts[row]),
+                        std::slice::from_ref(&ends[row]),
+                    )
+                    .expect("Einzel-Logits"),
+            )
+            .expect("Logits lesbar");
+            let diff = (batched[row] - single[0]).abs();
+            assert!(
+                diff <= 1e-5,
+                "Zeile {row}: Batch {} vs. Einzel {} (Δ {diff})",
+                batched[row],
+                single[0]
+            );
+        }
+    }
+
+    #[test]
+    fn mismatched_variant_is_an_error() {
+        let Some(mut solver) = load_solver() else {
+            return;
+        };
+        // Beide Varianten sind ein Zeichen zu lang; der Klassifikator darf wählen,
+        // welche er will.
+        solver.homodict.insert(
+            "замок".to_string(),
+            vec!["зам+окк".to_string(), "з+амокк".to_string()],
+        );
+        let sentence: Vec<char> = "Замок лежит рядом.".chars().collect();
+        let error = solver
+            .solve(&sentence, AccentOptions::default())
+            .expect_err("eine gekürzte Variante muss ein Fehler sein");
+        let message = error.to_string();
+        assert!(
+            message.contains("Замок"),
+            "Meldung nennt das Wort: {message}"
+        );
+        assert!(
+            message.contains("амокк"),
+            "Meldung nennt die Variante: {message}"
+        );
+    }
+
+    #[test]
+    fn splice_advances_by_real_delta() {
+        let mut result: Vec<char> = "abcdef".chars().collect();
+        let offset = splice_replacement(&mut result, 1, 5, vec!['X'], 0);
+        assert_eq!(result.iter().collect::<String>(), "aXf");
+        assert_eq!(offset, -3, "der Offset folgt der tatsächlichen Länge");
+
+        let offset = splice_replacement(&mut result, 1, 2, vec!['Y', '+', 'Z'], offset);
+        assert_eq!(result.iter().collect::<String>(), "aY+Zf");
+        assert_eq!(offset, -1);
+    }
 }
