@@ -2,8 +2,10 @@
 //!
 //! Aufruf: `cargo bench --bench sbench -- run <cpu|metal> short,long,corpus[,chunks]`
 //! (weitere Modi: `load`, `rss`, `dump`, `cold`). `RUNS` setzt die Zahl der gemessenen
-//! Läufe, `MODEL` den Modellordner. Ohne Argumente tut das Programm nichts, damit
-//! `cargo test --all-targets` es gefahrlos mitbaut und startet.
+//! Läufe, `MODEL` den Modellordner, `VOICE` die Stimme. `SILERO_LANG=uk` schaltet auf
+//! Ukrainisch (`models/silero-v5-cis-base-nostress`, `tests/corpus_uk.txt`). Ohne
+//! Argumente tut das Programm nichts, damit `cargo test --all-targets` es gefahrlos
+//! mitbaut und startet.
 
 use silero_v5_candle::{DeviceChoice, Silero};
 use std::error::Error;
@@ -12,16 +14,34 @@ use std::time::Instant;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-const SHORT: &str = "Привет, как у тебя дела сегодня?";
-const VOICE: &str = "baya";
+const SHORT_RU: &str = "Привет, как у тебя дела сегодня?";
+const SHORT_UK: &str = "Привіт, як у тебе сьогодні справи?";
 const USAGE: &str = "usage: sbench run <cpu|metal> <short,long,corpus[,chunks]> | load <dev> | rss <dev> | cold <dev> | dump <dev> <kind> <file>";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+fn ukrainian() -> bool {
+    std::env::var("SILERO_LANG").is_ok_and(|value| value.eq_ignore_ascii_case("uk"))
+}
+
+fn voice() -> String {
+    std::env::var("VOICE")
+        .unwrap_or_else(|_| if ukrainian() { "ukr_igor" } else { "baya" }.to_owned())
+}
+
+fn short_text() -> &'static str {
+    if ukrainian() { SHORT_UK } else { SHORT_RU }
+}
+
 fn corpus() -> Res<Vec<String>> {
-    let raw = std::fs::read_to_string(root().join("tests/corpus.txt"))?;
+    let name = if ukrainian() {
+        "tests/corpus_uk.txt"
+    } else {
+        "tests/corpus.txt"
+    };
+    let raw = std::fs::read_to_string(root().join(name))?;
     Ok(raw
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -43,32 +63,36 @@ fn long_text() -> Res<String> {
 
 fn text(kind: &str) -> Res<String> {
     Ok(match kind {
-        "short" => SHORT.to_string(),
+        "short" => short_text().to_string(),
         "long" => long_text()?,
         _ => corpus()?.into_iter().take(20).collect::<Vec<_>>().join(" "),
     })
 }
 
 fn model(dev: &str) -> Res<Silero> {
-    let dir =
-        std::env::var_os("MODEL").map_or_else(|| root().join("models/silero-v5-ru"), PathBuf::from);
+    let default = if ukrainian() {
+        "models/silero-v5-cis-base-nostress"
+    } else {
+        "models/silero-v5-ru"
+    };
+    let dir = std::env::var_os("MODEL").map_or_else(|| root().join(default), PathBuf::from);
     Ok(Silero::load_with_choice(
         &dir,
         dev.parse::<DeviceChoice>()?,
     )?)
 }
 
-fn synth(m: &Silero, kind: &str, t: &str) -> Res<Vec<f32>> {
+fn synth(m: &Silero, kind: &str, voice: &str, t: &str) -> Res<Vec<f32>> {
     Ok(match kind {
         "chunks" => {
             let mut all = Vec::new();
-            for chunk in m.synthesize_chunks(t, VOICE) {
+            for chunk in m.synthesize_chunks(t, voice) {
                 all.extend(chunk?);
             }
             all
         }
-        "corpus" => m.synthesize_text(t, VOICE)?,
-        _ => m.synthesize(t, VOICE)?,
+        "corpus" => m.synthesize_text(t, voice)?,
+        _ => m.synthesize(t, voice)?,
     })
 }
 
@@ -89,15 +113,16 @@ fn run() -> Res<()> {
     match mode.as_str() {
         "run" => {
             let m = model(dev)?;
+            let voice = voice();
             for kind in a.get(3).ok_or(USAGE)?.split(',') {
                 let t = text(if kind == "chunks" { "corpus" } else { kind })?;
-                synth(&m, kind, &t)?;
-                synth(&m, kind, &t)?;
+                synth(&m, kind, &voice, &t)?;
+                synth(&m, kind, &voice, &t)?;
                 let mut v = vec![];
                 let mut len = 0;
                 for _ in 0..n {
                     let s = Instant::now();
-                    len = std::hint::black_box(synth(&m, kind, &t)?).len();
+                    len = std::hint::black_box(synth(&m, kind, &voice, &t)?).len();
                     v.push(ms(s));
                 }
                 println!(
@@ -117,12 +142,12 @@ fn run() -> Res<()> {
         }
         "rss" => {
             let m = model(dev)?;
-            std::hint::black_box(synth(&m, "corpus", &text("corpus")?)?);
+            std::hint::black_box(synth(&m, "corpus", &voice(), &text("corpus")?)?);
         }
         "dump" => {
             let m = model(dev)?;
             let kind = a.get(3).ok_or(USAGE)?;
-            let audio = synth(&m, kind, &text(kind)?)?;
+            let audio = synth(&m, kind, &voice(), &text(kind)?)?;
             let bytes: Vec<u8> = audio.iter().flat_map(|x| x.to_le_bytes()).collect();
             std::fs::write(a.get(4).ok_or(USAGE)?, bytes)?;
         }
@@ -131,7 +156,7 @@ fn run() -> Res<()> {
             let m = model(dev)?;
             let load = ms(s);
             let s = Instant::now();
-            synth(&m, "short", SHORT)?;
+            synth(&m, "short", &voice(), short_text())?;
             println!(
                 "{{\"dev\":\"{dev}\",\"kind\":\"cold\",\"load_ms\":{load:.1},\"first_synth_ms\":{:.1}}}",
                 ms(s)

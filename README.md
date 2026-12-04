@@ -297,8 +297,11 @@ Rohdaten: [docs/messungen-rohdaten.json](docs/messungen-rohdaten.json).
 
 Messprogramm: `benches/sbench.rs` (Bench-Ziel ohne Harness). Aufruf zum Beispiel
 `cargo bench --bench sbench -- run cpu short,long,corpus`; `RUNS` setzt die Zahl der
-gemessenen Läufe (Standard 11, je Eingabe zwei Aufwärmläufe davor) und `MODEL` den Modellordner
-(Standard `models/silero-v5-ru` im Repo). Die Zahlen der Stände A, B und C stammen aus je einem
+gemessenen Läufe (Standard 11, je Eingabe zwei Aufwärmläufe davor), `MODEL` den Modellordner
+(Standard `models/silero-v5-ru` im Repo) und `VOICE` die Stimme (Standard `baya`).
+`SILERO_LANG=uk` schaltet auf den ukrainischen Pfad: Standardmodell
+`models/silero-v5-cis-base-nostress`, Stimme `ukr_igor`, `tests/corpus_uk.txt`.
+Die Zahlen der Stände A, B und C stammen aus je einem
 Build desselben Programms gegen den jeweiligen Commit; das Programm im Baum misst nur den
 aktuellen Stand.
 Weitere Modi: `load`, `rss`, `dump` und `cold` (Laden plus erste Synthese in einem frischen Prozess).
@@ -343,6 +346,25 @@ LayerNorm, layout copies and the depthwise conv together are about 4 %; the layo
 stays NTC. The hand-written depthwise conv is roughly eleven times faster than
 `conv1d(groups = 512)`, because candle splits the groups into 512 separate
 convolutions.
+
+### Ukrainian (`v5_cis_base_nostress`, `ukr_igor`)
+
+Gleiche Maschine und Methodik wie oben, gemessen am 2026-12-05
+(Median aus 55 Läufen, 5 Runden, je 2 Aufwärmläufe, erster Metal-Prozess verworfen),
+Stimme `ukr_igor`, ohne `stress_dict.tsv`. Eingaben: kurz = 34 Zeichen (2,74 s Audio),
+lang = 307 Zeichen (24,11 s), Corpus = erste 20 Zeilen von `tests/corpus_uk.txt`
+(757 Zeichen, 53,13 s, parallele Chunks).
+
+| Eingabe | CPU ms | Metal ms | RTF CPU | RTF Metal | Faktor CPU / Metal |
+|---|---:|---:|---:|---:|---:|
+| kurz | 49,4 | 30,4 | 0,0180 | 0,0111 | 1,63× |
+| lang | 334,9 | 242,1 | 0,0139 | 0,0100 | 1,38× |
+| Corpus, parallel | 616,7 | 550,9 | 0,0116 | 0,0104 | 1,12× |
+
+Methodik, Streubereiche und Rundenmediane: [docs/messungen-uk.md](docs/messungen-uk.md),
+Rohdaten: [docs/messungen-uk-rohdaten.json](docs/messungen-uk-rohdaten.json).
+Die ukrainischen Zahlen sind wegen Modell, Stimme und Texten nicht direkt mit den
+russischen oben vergleichbar.
 
 ## License
 

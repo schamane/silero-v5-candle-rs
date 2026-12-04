@@ -10,7 +10,7 @@ Cargo features: `metal` (default; the code uses it only on macOS), `accelerate` 
 
 ## 2 Data
 
-Repository layout: `src/` (library and CLI), `tests/` (golden, Metal and parallel tests, `corpus.txt`, `data/` with the hard-case stress suites and their recorded results), `scripts/` (export scripts, `stress_bench_hard.py`), `examples/` (`read_text`, `accent_suite`), `benches/` (`sbench.rs`, the measurement program, a Cargo bench target without harness) and `docs/` (`messungen.html` with the measurements and `messungen-rohdaten.json` with the raw runs).
+Repository layout: `src/` (library and CLI), `tests/` (golden, Metal and parallel tests, `corpus.txt`, `corpus_uk.txt`, `data/` with the hard-case stress suites and their recorded results), `scripts/` (export scripts, `stress_bench_hard.py`), `examples/` (`read_text`, `accent_suite`), `benches/` (`sbench.rs`, the measurement program, a Cargo bench target without harness) and `docs/` (`messungen.html` with the Russian measurements, `messungen-uk.md` with the Ukrainian ones, and `messungen-rohdaten.json` / `messungen-uk-rohdaten.json` with the raw runs).
 
 Model files live under `models/` (repository root, not in git). Each export script checks the package SHA-256, writes f32 safetensors and a golden set. The weights stay local and keep their source package's license: CC BY-NC-SA 4.0 for `v5_ru`/`v5_cis_ext`, MIT for `v5_cis_base_nostress` and the Ukrainian accentor.
 
