@@ -8,7 +8,7 @@ Rohdaten dieser Messung: [messungen-uk-rohdaten.json](messungen-uk-rohdaten.json
 ## Aufbau
 
 - 2026-12-05, Apple M1 (8 Kerne, 16 GiB), macOS 27.2.1, rustc 1.100.0, candle 0.11.1,
-  Commit `bae582d` plus Arbeitsbaum (`benches/sbench.rs`, `tests/corpus_uk.txt`).
+  Commit `f4728be` plus Arbeitsbaum (`benches/sbench.rs`, `tests/corpus_uk.txt`).
 - Modell `models/silero-v5-cis-base-nostress`, Stimme `ukr_igor`, ohne `stress_dict.tsv`;
   der ukrainische Akzentor kommt aus dem Paket.
 - Messprogramm `benches/sbench.rs`:

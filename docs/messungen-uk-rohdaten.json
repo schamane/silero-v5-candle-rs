@@ -5,7 +5,7 @@
   "macos": "27.2.1",
   "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
   "candle": "0.11.1",
-  "commit": "bae582d plus Arbeitsbaum (benches/sbench.rs, tests/corpus_uk.txt)",
+  "commit": "f4728be plus Arbeitsbaum (benches/sbench.rs, tests/corpus_uk.txt)",
   "language": "uk",
   "model_dir": "models/silero-v5-cis-base-nostress",
   "voice": "ukr_igor",
