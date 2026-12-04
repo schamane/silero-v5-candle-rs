@@ -1,5 +1,7 @@
 # silero-v5-candle-rs
 
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
 Silero v5 text-to-speech in Rust on [candle](https://github.com/huggingface/candle).
 One plain-text chunk in, 48 kHz mono f32 PCM out. Metal on macOS; CPU where Metal
 is unavailable or disabled. Russian (`v5_ru`),
@@ -368,15 +370,27 @@ russischen oben vergleichbar.
 
 ## License
 
-The crate source is CC BY-NC-SA 4.0, inherited from the Silero v5_ru package. See
-`LICENSE` and `NOTICE`. Model weights keep the license of their source package:
+The Rust port and the repository's original contents are licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/); the full
+text is [`LICENSE`](LICENSE). Copyright (c) 2026 Nazar Kulyk; portions
+Copyright (c) Silero Team. [`NOTICE`](NOTICE) lists the ported components,
+upstream sources and the components that use a different license.
+[`legal/`](legal/) contains the license texts for those components.
 
-| Component | License |
-|---|---|
-| crate source | CC BY-NC-SA 4.0 |
-| `v5_ru` weights | CC BY-NC-SA 4.0 |
-| `v5_cis_ext` weights | CC BY-NC |
-| `v5_cis_base_nostress` weights | MIT |
-| Ukrainian accentor (`silero-stress`) | MIT |
-| optional `stress_dict.tsv` | CC BY-SA 4.0 (Wiktionary-derived) |
-| `tests/data/stress_hard*.json` | CC BY-SA 4.0 (Wiktionary/Gramota-derived gold) |
+| Component | License | License text |
+|---|---|---|
+| Rust crate, CLI, tests, examples, bench, docs | CC BY-NC-SA 4.0 | [`LICENSE`](LICENSE) |
+| `v5_ru`, `v5_cis_ext`, `v5_6_ru` weights | CC BY-NC-SA 4.0 | not distributed; see [`NOTICE`](NOTICE) |
+| `v5_cis_base_nostress` weights | MIT | [`legal/MIT-silero-cis.txt`](legal/MIT-silero-cis.txt) |
+| Ukrainian accentor port (`silero-stress`) | MIT | [`legal/MIT-silero-stress.txt`](legal/MIT-silero-stress.txt) |
+| `tests/data/stress_hard*.json`, results, `tests/corpus_uk.txt` | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
+| optional `stress_dict.tsv` (not in the repo) | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
+
+The MIT-licensed portions remain available under MIT; their notices are
+retained in `legal/`. The CC BY-SA 4.0 data is a separate component and is
+not relicensed under the crate's CC BY-NC-SA 4.0 license.
+
+GitHub's license detector reports "Other" for this repository because
+CC BY-NC-SA 4.0 is not in GitHub's recognized license list (the upstream
+Silero repository shows the same). The SPDX identifier is declared in
+`Cargo.toml` as `CC-BY-NC-SA-4.0`, and `LICENSE` is the authoritative text.

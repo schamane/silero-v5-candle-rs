@@ -1,4 +1,7 @@
 //! `JitISTFTHead` plus inverse STFT mit `padding="same"`.
+//!
+//! Portiert aus dem Silero-v5_ru-Paket (CC BY-NC-SA 4.0); siehe `LICENSE`
+//! und `NOTICE`.
 
 use std::sync::Arc;
 

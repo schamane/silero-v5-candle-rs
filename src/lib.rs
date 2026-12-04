@@ -1,5 +1,8 @@
 //! Silero v5 nativ in Rust: russischer und ukrainischer Akzentor, Homograph-Löser,
 //! FastPitch-Netze und ISTFT-Vocoder in `candle`.
+//!
+//! Lizenz: CC BY-NC-SA 4.0 (siehe `LICENSE`); portierte Bestandteile und deren
+//! Upstream-Lizenzen stehen in `NOTICE`.
 
 mod acoustic;
 mod config;

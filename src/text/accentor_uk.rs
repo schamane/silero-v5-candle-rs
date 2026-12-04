@@ -1,5 +1,8 @@
 //! Ukrainischer Akzentor aus `silero-stress` (`AccentorNgramSimple`).
 //!
+//! Der Port stammt aus `silero-stress` (MIT); Lizenztext und Attribution
+//! stehen in `NOTICE` und `legal/MIT-silero-stress.txt`.
+//!
 //! Anders als der russische Akzentor hat er keinen Homograph-Löser, keinen
 //! `ё`-Kopf und keine Ausnahmeliste: ein n-Gramm-Embedding, ein MLP mit zehn
 //! Stress-Klassen und die Regelkette aus `AccentorNgramSimple.__call__`.

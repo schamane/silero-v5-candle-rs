@@ -1,0 +1,19 @@
+# License texts
+
+The primary license of this repository is CC BY-NC-SA 4.0, in
+[`../LICENSE`](../LICENSE).
+
+| File | Applies to |
+|---|---|
+| [`../LICENSE`](../LICENSE) | Rust crate, CLI, tests, examples, bench and docs |
+| [`MIT-silero-stress.txt`](MIT-silero-stress.txt) | Ukrainian accentor ported from `silero-stress` |
+| [`MIT-silero-cis.txt`](MIT-silero-cis.txt) | `v5_cis_base` / `v5_cis_base_nostress` model packages (not distributed) |
+| [`CC-BY-SA-4.0.txt`](CC-BY-SA-4.0.txt) | `tests/data/stress_hard*.json`, `tests/corpus_uk.txt` and the optional `stress_dict.tsv` |
+
+The MIT texts are included verbatim from the upstream repositories. The
+CC BY-NC-SA 4.0 text is the unmodified Creative Commons legal code.
+
+GitHub's license detector reports "Other" for this repository because
+CC BY-NC-SA 4.0 is not in GitHub's recognized license list (the upstream
+Silero repository shows the same). The SPDX identifier is declared in
+`Cargo.toml` as `CC-BY-NC-SA-4.0`; `LICENSE` is the authoritative text.

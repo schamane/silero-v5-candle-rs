@@ -1,6 +1,9 @@
 //! Gemeinsamer Zahlenkern der n-Gramm-Akzentoren: n-Gramm-Tabelle,
 //! Mean-EmbeddingBag, lineare Schichten und Softmax.
 //!
+//! Die ukrainischen Akzentor-Anteile stammen aus `silero-stress` (MIT);
+//! siehe `NOTICE` und `legal/MIT-silero-stress.txt`.
+//!
 //! Beide Akzentoren (`v5_ru` und ukrainisch) benutzen dieselbe fastText-artige
 //! Einbettung und dieselbe MLP-Form. Ein gemeinsamer Kern hält die
 //! Gleitkomma-Reihenfolge an einer Stelle, damit die Python-Parität nicht

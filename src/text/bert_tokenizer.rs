@@ -1,5 +1,8 @@
 //! `SimpleBertTokenizer` aus dem Silero-v5_ru-Paket.
 //!
+//! Portiert aus dem Silero-v5_ru-Paket (CC BY-NC-SA 4.0); siehe `LICENSE`
+//! und `NOTICE`.
+//!
 //! Vorbedingung: Der Text ist bereits vorbereitet, also durch `prepare_text_input`
 //! gelaufen oder mit den Homograph-Markierungen versehen. Er enthält nur die Zeichen,
 //! die das Modell kennt: kyrillische Buchstaben in Kleinschreibung, ASCII-Satzzeichen

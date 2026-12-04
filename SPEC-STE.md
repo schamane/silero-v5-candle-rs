@@ -12,7 +12,7 @@ Cargo features: `metal` (default; the code uses it only on macOS), `accelerate` 
 
 Repository layout: `src/` (library and CLI), `tests/` (golden, Metal and parallel tests, `corpus.txt`, `corpus_uk.txt`, `data/` with the hard-case stress suites and their recorded results), `scripts/` (export scripts, `stress_bench_hard.py`), `examples/` (`read_text`, `accent_suite`), `benches/` (`sbench.rs`, the measurement program, a Cargo bench target without harness) and `docs/` (`messungen.html` with the Russian measurements, `messungen-uk.md` with the Ukrainian ones, and `messungen-rohdaten.json` / `messungen-uk-rohdaten.json` with the raw runs).
 
-Model files live under `models/` (repository root, not in git). Each export script checks the package SHA-256, writes f32 safetensors and a golden set. The weights stay local and keep their source package's license: CC BY-NC-SA 4.0 for `v5_ru`/`v5_cis_ext`, MIT for `v5_cis_base_nostress` and the Ukrainian accentor.
+Model files live under `models/` (repository root, not in git). Each export script checks the package SHA-256, writes f32 safetensors and a golden set. The weights stay local and keep their source package's license: CC BY-NC-SA 4.0 for `v5_ru`, `v5_cis_ext` and `v5_6_ru`, MIT for `v5_cis_base_nostress` and the Ukrainian accentor. Attribution, ported components and the full license texts of the other components are in `NOTICE` and `legal/`.
 
 `models/silero-v5-ru/` is written by `scripts/export_silero.py` (SHA-256 `7ba04d42…`):
 
