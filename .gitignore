@@ -4,3 +4,5 @@
 __pycache__/
 .venv/
 *.wav
+/wasm/target/
+/wasm/pkg/

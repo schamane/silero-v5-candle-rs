@@ -32,7 +32,7 @@ documentation = "https://docs.rs/silero-v5-candle-rs"
 keywords = ["tts", "text-to-speech", "speech-synthesis", "silero", "candle"]
 categories = ["multimedia::audio"]
 # Agenten-Anweisungen und der lokale Registry-Cooldown gehören nicht ins Paket.
-exclude = ["AGENTS.md", "CLAUDE.md", ".cargo/", ".github/"]
+exclude = ["AGENTS.md", "CLAUDE.md", ".cargo/", ".github/", "wasm/"]
 publish = false
 
 # docs.rs braucht nur den Linux-Zielpfad; die Metal-/BLAS-Pfade sind
@@ -95,3 +95,9 @@ candle-nn = { version = "0.11", features = ["metal"] }
 candle-transformers = { version = "0.11", features = ["metal"] }
 # Ohne Panik prüfen, ob ein Metal-Gerät existiert (dieselbe Version wie in candle).
 objc2-metal = "0.3"
+
+# Browser/WASM: rayon needs its single-threaded web lock, getrandom needs the JS backend.
+# The matching `getrandom_backend` cfg lives in `.cargo/config.toml`.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+rayon = { version = "1", features = ["web_spin_lock"] }

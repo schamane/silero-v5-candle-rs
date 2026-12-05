@@ -129,8 +129,18 @@ impl Config {
     /// oder wenn Abtastrate beziehungsweise `max_positions` nicht passen.
     pub(crate) fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).map_err(io_at(path))?;
-        let mut config: Self =
-            serde_json::from_str(&text).map_err(|e| Error::model(path.display().to_string(), e))?;
+        Self::from_json(&text, &path.display().to_string())
+    }
+
+    /// Wie [`Config::load`], aber aus einem bereits gelesenen JSON-String. `label`
+    /// erscheint in Fehlermeldungen, damit WASM-Aufrufer keinen Dateipfad brauchen.
+    ///
+    /// # Errors
+    ///
+    /// Wie [`Config::load`].
+    pub(crate) fn from_json(text: &str, label: &str) -> Result<Self> {
+        let path = Path::new(label);
+        let mut config: Self = serde_json::from_str(text).map_err(|e| Error::model(label, e))?;
         let (char_ids, symbol_count) = config.validate_symbols(path)?;
         let speaker_count = config.validate_speakers(path)?;
         config.stress = config.take_stress(path, &char_ids)?;

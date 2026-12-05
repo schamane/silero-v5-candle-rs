@@ -23,7 +23,7 @@ for f in $(rg -oN --no-filename 'tests/[a-z_]+\.rs' $DOCS | sort -u); do
   [ -f "$f" ] || miss "$f"
 done
 # scripts and src files
-for f in $(rg -oN --no-filename '(scripts|src|examples|benches)/[A-Za-z0-9_/]+\.(py|rs|sh)' $DOCS | sort -u); do
+for f in $(rg -oN --no-filename '(scripts|src|examples|benches|wasm)/[A-Za-z0-9_/]+\.(py|rs|sh)' $DOCS | sort -u); do
   [ -f "$f" ] || miss "$f"
 done
 # CLI flags: --long options must appear in a source file or Makefile
@@ -33,7 +33,7 @@ for f in $(rg -oN --no-filename -e '`--[a-z][a-z-]+' $DOCS | tr -d '`' | sort -u
 done
 # backticked CamelCase identifiers and snake_case functions
 for s in $(rg -oN --no-filename '`(Silero::)?[A-Za-z_]+(\(\))?`' $DOCS | tr -d '`' | sed 's/^Silero:://; s/()$//' | rg '^([A-Z][a-z]+[A-Za-z]+|[a-z]+_[a-z_]+)$' | sort -u); do
-  skip "$s" || rg -q -w "$s" src tests examples benches scripts Cargo.toml Makefile || miss "symbol $s"
+  skip "$s" || rg -q -w "$s" src tests examples benches scripts wasm Cargo.toml Makefile || miss "symbol $s"
 done
 # Cargo features
 for f in $(rg -oN --no-filename 'features? `?[a-z,-]+' $DOCS | rg -o '[a-z][a-z-]+' | rg -v '^features?$' | sort -u); do

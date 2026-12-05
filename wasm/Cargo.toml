@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "silero-v5-candle-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "CC-BY-NC-SA-4.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+silero-v5-candle-rs = { path = "..", default-features = false }
+wasm-bindgen = "0.2.130"

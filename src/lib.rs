@@ -12,6 +12,7 @@ mod vocoder;
 mod wav;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
@@ -238,7 +239,19 @@ fn chunk_pool() -> Option<&'static ThreadPool> {
 /// ein Metal-Buffer.
 fn load_window(dir: &Path, win_length: usize) -> Result<Vec<f32>> {
     let window = candle_core::safetensors::load(dir.join("istft_window.safetensors"), &Device::Cpu)
-        .map_err(|e| Error::model("istft_window.safetensors", e))?
+        .map_err(|e| Error::model("istft_window.safetensors", e))?;
+    window_from_tensors(window, win_length)
+}
+
+/// Wie [`load_window`], aber aus einem bereits gelesenen safetensors-Puffer.
+fn load_window_bytes(bytes: &[u8], win_length: usize) -> Result<Vec<f32>> {
+    let window = candle_core::safetensors::load_buffer(bytes, &Device::Cpu)
+        .map_err(|e| Error::model("istft_window.safetensors", e))?;
+    window_from_tensors(window, win_length)
+}
+
+fn window_from_tensors(mut window: HashMap<String, Tensor>, win_length: usize) -> Result<Vec<f32>> {
+    let window = window
         .remove("window")
         .ok_or_else(|| Error::model_msg("istft_window.safetensors: window fehlt"))?
         .flatten_all()
@@ -337,6 +350,92 @@ impl Silero {
     /// Geräte-Operator erscheint als [`Error::Model`] oder [`Error::Pipeline`].
     pub fn load_with_device(dir: &Path, device: &Device) -> Result<Self> {
         Self::load_impl(dir, device, true)
+    }
+
+    /// Lädt ein `v5_cis_base_nostress`-Export aus Speicherpuffern: `config.json`,
+    /// `acoustic.safetensors`, `istft_window.safetensors`, `accentor.safetensors` und
+    /// `ngrams.txt`. Für WASM, wo es kein Dateisystem gibt.
+    ///
+    /// `acoustic` wird als `Vec<u8>` übernommen, damit der Aufrufer den Puffer nicht
+    /// noch einmal kopieren muss. `istft_window` und `accentor` werden nur gelesen.
+    ///
+    /// # Errors
+    ///
+    /// Gibt [`Error::Model`] zurück, wenn eine Datei fehlt, ungültig ist, nicht zu
+    /// `v5_cis_base_nostress` gehört oder der ukrainische Akzentor fehlt.
+    pub fn load_uk_from_parts(
+        config_json: &str,
+        acoustic: Vec<u8>,
+        istft_window: &[u8],
+        accentor: &[u8],
+        ngrams: &str,
+    ) -> Result<Self> {
+        Self::load_uk_from_parts_with_device(
+            config_json,
+            acoustic,
+            istft_window,
+            accentor,
+            ngrams,
+            &Device::Cpu,
+        )
+    }
+
+    /// Wie [`Silero::load_uk_from_parts`], aber mit explizitem Gerät. Der Akzentor
+    /// bleibt auf der CPU.
+    ///
+    /// # Errors
+    ///
+    /// Wie [`Silero::load_uk_from_parts`].
+    pub fn load_uk_from_parts_with_device(
+        config_json: &str,
+        acoustic: Vec<u8>,
+        istft_window: &[u8],
+        accentor: &[u8],
+        ngrams: &str,
+        device: &Device,
+    ) -> Result<Self> {
+        let config = Config::from_json(config_json, "config.json")?;
+        let vb = VarBuilder::from_buffered_safetensors(acoustic, DType::F32, device)
+            .map_err(|e| Error::model("acoustic.safetensors", e))?;
+        let acoustic_model = Acoustic::load(
+            vb.clone(),
+            device,
+            config.symbol_count(),
+            config.speaker_count(),
+        )
+        .map_err(|e| Error::model("acoustic", e))?;
+        let backbone =
+            Backbone::load(vb.pp("vocoder.backbone")).map_err(|e| Error::model("vocoder", e))?;
+        let window = load_window_bytes(istft_window, config.win_length)?;
+        let head = Head::load(
+            vb.pp("vocoder.head"),
+            window,
+            config.n_fft,
+            config.hop_length,
+            config.win_length,
+        )
+        .map_err(|e| Error::model("vocoder.head", e))?;
+        let stress = match config.stress() {
+            StressConfig::Uk(_) => Some(StressModel::Uk(UkrainianAccentor::from_parts(
+                accentor, ngrams,
+            )?)),
+            StressConfig::Ru { .. } | StressConfig::None => {
+                return Err(Error::model_msg(
+                    "load_uk_from_parts expects v5_cis_base_nostress with a Ukrainian accentor",
+                ));
+            }
+        };
+        let mut voices: Vec<String> = config.speakers.keys().cloned().collect();
+        voices.sort_unstable();
+        Ok(Self {
+            config,
+            voices,
+            acoustic: acoustic_model,
+            stress,
+            backbone,
+            head,
+            device: device.clone(),
+        })
     }
 
     /// Wie [`Silero::load`], aber ohne `stress_dict.tsv`. Nur für die Golden-Tests:

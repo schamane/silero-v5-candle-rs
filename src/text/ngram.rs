@@ -177,6 +177,23 @@ impl NgramEmbedding {
         count: usize,
         dim: usize,
     ) -> Result<Self> {
+        let text = std::fs::read_to_string(ngrams_path).map_err(io_at(ngrams_path))?;
+        Self::from_text(&text, tensors, prefix, count, dim)
+    }
+
+    /// Wie [`NgramEmbedding::load`], aber aus einem bereits gelesenen Text.
+    ///
+    /// # Errors
+    ///
+    /// Gibt [`Error::Model`] zurück, wenn die Tabelle nicht `count` Einträge hat, ein
+    /// n-Gramm doppelt vorkommt oder das Embedding nicht `count x dim` groß ist.
+    pub(crate) fn from_text(
+        text: &str,
+        tensors: &HashMap<String, Tensor>,
+        prefix: &str,
+        count: usize,
+        dim: usize,
+    ) -> Result<Self> {
         let weights = tensor_vec(tensors, &format!("{prefix}.weight"))?;
         if weights.len() != count * dim {
             return Err(Error::model_msg(format!(
@@ -184,7 +201,6 @@ impl NgramEmbedding {
                 weights.len()
             )));
         }
-        let text = std::fs::read_to_string(ngrams_path).map_err(io_at(ngrams_path))?;
         let mut ngrams = HashMap::with_capacity(count);
         for (id, gram) in text.lines().enumerate() {
             if ngrams.insert(gram.to_string(), id as u32).is_some() {

@@ -7,7 +7,10 @@
 //! `ё`-Kopf und keine Ausnahmeliste: ein n-Gramm-Embedding, ein MLP mit zehn
 //! Stress-Klassen und die Regelkette aus `AccentorNgramSimple.__call__`.
 
+use std::collections::HashMap;
 use std::path::Path;
+
+use candle_core::Tensor;
 
 use crate::text::ngram::{Linear, NgramEmbedding, run_mlp, softmax_argmax};
 use crate::text::tokens::{Token, hyphen_parts, lower_chars, ordinal_positions};
@@ -73,11 +76,32 @@ impl UkrainianAccentor {
             NGRAM_COUNT,
             EMBEDDING_DIM,
         )?;
+        Self::from_embedding(embedding, &tensors)
+    }
+
+    /// Lädt den Akzentor aus einem safetensors-Puffer und dem `ngrams.txt`-Text.
+    /// Für WASM, wo es kein Dateisystem gibt.
+    ///
+    /// # Errors
+    ///
+    /// Gibt [`Error::Model`] zurück, wenn Formen, Anzahl oder Schichtkette nicht passen.
+    pub fn from_parts(accentor: &[u8], ngrams: &str) -> Result<Self> {
+        let tensors = candle_core::safetensors::load_buffer(accentor, &candle_core::Device::Cpu)
+            .map_err(|error| Error::model("accentor.safetensors", error))?;
+        let embedding =
+            NgramEmbedding::from_text(ngrams, &tensors, "embedding", NGRAM_COUNT, EMBEDDING_DIM)?;
+        Self::from_embedding(embedding, &tensors)
+    }
+
+    fn from_embedding(
+        embedding: NgramEmbedding,
+        tensors: &HashMap<String, Tensor>,
+    ) -> Result<Self> {
         let stress = vec![
-            Linear::load_auto(&tensors, "stress_clf.0")?,
-            Linear::load_auto(&tensors, "stress_clf.2")?,
-            Linear::load_auto(&tensors, "stress_clf.4")?,
-            Linear::load_auto(&tensors, "stress_clf.6")?,
+            Linear::load_auto(tensors, "stress_clf.0")?,
+            Linear::load_auto(tensors, "stress_clf.2")?,
+            Linear::load_auto(tensors, "stress_clf.4")?,
+            Linear::load_auto(tensors, "stress_clf.6")?,
         ];
         if stress[0].in_dim() != EMBEDDING_DIM {
             return Err(Error::model_msg(format!(

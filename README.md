@@ -368,6 +368,24 @@ Rohdaten: [docs/messungen-uk-rohdaten.json](docs/messungen-uk-rohdaten.json).
 Die ukrainischen Zahlen sind wegen Modell, Stimme und Texten nicht direkt mit den
 russischen oben vergleichbar.
 
+## WebAssembly
+
+`wasm/` is a separate workspace with a `wasm-bindgen` bridge for the Ukrainian
+`v5_cis_base_nostress` export. It reads `config.json`, `acoustic.safetensors`,
+`istft_window.safetensors`, `accentor.safetensors` and `ngrams.txt` from byte
+buffers through `Silero::load_uk_from_parts`, splits the text with
+`split_chunks`, and synthesizes one chunk per `next_chunk` call so a worker can
+yield between chunks.
+
+```sh
+cargo build --manifest-path wasm/Cargo.toml \
+    --target wasm32-unknown-unknown --release
+```
+
+The module is written to
+`wasm/target/wasm32-unknown-unknown/release/silero_v5_candle_wasm.wasm`; run
+`wasm-bindgen` or `wasm-pack` to generate the JavaScript glue.
+
 ## License
 
 The Rust port and the repository's original contents are licensed under
