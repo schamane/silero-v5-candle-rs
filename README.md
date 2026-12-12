@@ -217,7 +217,7 @@ target and the 22050 Hz fallback are documented in
 ### Experimental `v4_ua` export
 
 The dedicated Ukrainian `v4_ua` package is exported with
-`scripts/export_silero_v4_ua.py` (SHA-256 `ee14ace1…`, CC BY-NC) to
+`scripts/export_silero_v4_ua.py` (SHA-256 `ee14ace1…`, CC BY-NC-SA 4.0) to
 `models/silero-v4-ua/`: 48 ASCII symbols, 3 speaker rows, 48 kHz and a direct
 HiFi-GAN/PQMF waveform. The v4 text frontend, loader, acoustic/predictor path and
 48 kHz vocoder run through `Silero::load`; `synthesize` and `synthesize_text`
@@ -248,7 +248,7 @@ pass `+` there.
 ### `mykyta_v2` export (Tacotron2, 48 kHz)
 
 The quality winner from the Ukrainian listening tests is the Silero `mykyta_v2`
-package (`v22_mykyta_48k.pt`, 133 MiB, CC BY-NC). The Rust port uses only the
+package (`v22_mykyta_48k.pt`, 133 MiB, CC BY-NC-SA 4.0). The Rust port uses only the
 48-kHz HiFi-GAN/PQMF branch and runs the Tacotron2/LSTM acoustic model
 end-to-end:
 
@@ -307,7 +307,8 @@ uv run scripts/export_accentor_uk.py --out models/silero-v5-cis-ext
 ```
 
 The script declares `torch`, `safetensors` and `numpy` in its `uv` header; the
-weights are CC BY-NC, the accentor is MIT.
+weights are CC BY-NC-SA 4.0 (the upstream README abbreviates this as
+"CC-NC-BY"; the authoritative LICENSE file is CC BY-NC-SA 4.0), the accentor is MIT.
 
 For the CIS base model, `scripts/export_silero_cis_nostress.py` reads
 `v5_cis_base_nostress.pt` (SHA-256 `0405777e…1b8761`) and writes
@@ -499,17 +500,19 @@ The Rust port and the repository's original contents are licensed under
 text is [`LICENSE`](LICENSE). Copyright (c) 2026 Nazar Kulyk; portions
 Copyright (c) Silero Team. [`NOTICE`](NOTICE) lists the ported components,
 upstream sources and the components that use a different license.
-[`legal/`](legal/) contains the license texts for those components.
+[`legal/`](legal/) contains the license texts for the redistributed components;
+the external runtime links are in the table.
 
 | Component | License | License text |
 |---|---|---|
 | Rust crate, CLI, tests, examples, bench, docs | CC BY-NC-SA 4.0 | [`LICENSE`](LICENSE) |
 | `v5_ru`, `v5_cis_ext`, `v5_6_ru` weights | CC BY-NC-SA 4.0 | not distributed; see [`NOTICE`](NOTICE) |
-| `v4_ua` weights | CC BY-NC | not distributed; see [`NOTICE`](NOTICE) |
-| `mykyta_v2` weights | CC BY-NC | not distributed; see [`NOTICE`](NOTICE) |
+| `v4_ua` weights | CC BY-NC-SA 4.0 | not distributed; see [`NOTICE`](NOTICE) |
+| `mykyta_v2` weights | CC BY-NC-SA 4.0 | not distributed; see [`NOTICE`](NOTICE) |
 | `v5_cis_base_nostress` weights | MIT | [`legal/MIT-silero-cis.txt`](legal/MIT-silero-cis.txt) |
 | Ukrainian accentor port (`silero-stress`) | MIT | [`legal/MIT-silero-stress.txt`](legal/MIT-silero-stress.txt) |
-| optional Piper voice `uk_UA-tetiana-high` (not in the repo) | Apache-2.0 | [`legal/Apache-2.0.txt`](legal/Apache-2.0.txt) |
+| optional Piper voice `uk_UA-tetiana-high` (not in the repo), trained on `ukrainian-tts-datasets` | Apache-2.0 | [`legal/Apache-2.0.txt`](legal/Apache-2.0.txt) |
+| optional Piper runtime `piper-tts` + espeak-ng (external, not distributed) | GPL-3.0-or-later | [Piper COPYING](https://github.com/OHF-Voice/piper1-gpl/blob/main/COPYING); [espeak-ng COPYING](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING) |
 | `tests/data/stress_hard*.json`, results, `tests/corpus_uk.txt` | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
 | optional `stress_dict.tsv` (not in the repo) | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
 

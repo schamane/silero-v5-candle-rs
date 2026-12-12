@@ -48,7 +48,7 @@ It also stresses single-vowel function words (`+я`, `з+а`, `д+о`, `+а`, `�
 - Of the female `v5_cis_ext` voices, `ukr_lada` sounds best (listening,
   2026-12-10). It probably comes from the largest native dataset
   (Lada, about 10.6 h, egorsmkv/ukrainian-tts-datasets; inference, not
-  confirmed by Silero). The ext license is CC BY-NC.
+  confirmed by Silero). The ext/model license is CC BY-NC-SA 4.0.
 - Dedicated `v4_ua` and `mykyta_v2` references are rendered under
   `listening/uk/dedicated/` with Python/Torch. They are the two best voices;
   the manual `+` variants are the reference, while the auto variants remain
@@ -262,7 +262,7 @@ Quick fallback: switch the player to the best `v5_cis_ext` voice. It is a
 ## Risks
 
 - Wiktionary coverage is not a native-speaker gold; heteronyms remain.
-- CC BY-SA 4.0 for the dictionary and CC BY-NC for ext need attribution and
+- CC BY-SA 4.0 for the dictionary and CC BY-NC-SA 4.0 for ext need attribution and
   compatible distribution.
 - The base model may simply have a Russian-accented Ukrainian voice; stress
   fixes cannot repair segmental quality.

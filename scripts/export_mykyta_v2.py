@@ -16,6 +16,7 @@ Usage:
         /tmp/v22_mykyta_48k.pt
 
 Output: models/mykyta-v2/{config.json,acoustic.safetensors}
+The output is gitignored (CC BY-NC-SA 4.0 weights).
 """
 
 from __future__ import annotations

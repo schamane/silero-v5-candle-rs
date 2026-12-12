@@ -15,7 +15,7 @@ can reuse its pipeline. 48 kHz is written straight from the vocoder head; the
 8/24 kHz PQMF paths are not exported.
 
 Usage: `uv run scripts/export_silero_cis.py /path/to/v5_cis_ext.pt`.
-Output (`models/silero-v5-cis-ext/`) is gitignored (CC BY-NC weights).
+Output (`models/silero-v5-cis-ext/`) is gitignored (CC BY-NC-SA 4.0 weights).
 """
 
 import hashlib

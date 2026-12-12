@@ -23,10 +23,10 @@ The following parts are ports or adaptations of upstream code:
   src/text/bert_tokenizer.rs, src/text/homosolver.rs and the text
   preparation pipeline: Silero v5_ru package, CC BY-NC-SA 4.0.
 - src/vocoder/hifigan.rs and the v4_ua voicing path: Silero v4_ua package,
-  CC BY-NC, see README.
+  CC BY-NC-SA 4.0, see README.
 - src/acoustic/tacotron2.rs and src/vocoder/hifigan_v2.rs: the Tacotron2 and
-  48-kHz HiFi-GAN/PQMF paths of the Silero mykyta_v2 package, CC BY-NC, see
-  README.
+  48-kHz HiFi-GAN/PQMF paths of the Silero mykyta_v2 package, CC BY-NC-SA 4.0,
+  see README.
 - src/text/accentor_uk.rs and the Ukrainian accentor's n-gram/embedding
   logic in src/text/ngram.rs: silero-stress,
   https://github.com/snakers4/silero-stress
@@ -39,8 +39,10 @@ Model packages (not distributed with this repository)
 -----------------------------------------------------
 - v5_ru.pt and v5_cis_ext.pt: CC BY-NC-SA 4.0 (Silero Models main license).
 - v5_6_ru.pt (scripts/export_silero_v5_6.py): CC BY-NC-SA 4.0.
-- v4_ua.pt (scripts/export_silero_v4_ua.py): CC BY-NC, see README.
-- v22_mykyta_48k.pt (scripts/export_mykyta_v2.py): CC BY-NC, see README.
+- v4_ua.pt (scripts/export_silero_v4_ua.py): CC BY-NC-SA 4.0, see README.
+- v22_mykyta_48k.pt (scripts/export_mykyta_v2.py): CC BY-NC-SA 4.0, see README.
+  The upstream README abbreviates the main model license as "CC-NC-BY"; the
+  authoritative upstream LICENSE file is CC BY-NC-SA 4.0.
 - v5_cis_base_nostress.pt: MIT (LICENSE_CIS in silero-models),
   Copyright (c) 2025-present Silero Team.
   License text: legal/MIT-silero-cis.txt.
@@ -53,11 +55,16 @@ Native Piper voice (optional, not distributed)
 - Voice model uk_UA-tetiana-high by Roman Stasyshyn,
   https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high:
   Apache-2.0. License text: legal/Apache-2.0.txt.
+  Trained on the Tetiana subset of
+  https://github.com/egorsmkv/ukrainian-tts-datasets (Apache-2.0).
   Downloaded separately; models/ is not in git.
 - Piper TTS runtime (piper-tts, OHF-Voice/piper1-gpl, the maintained fork of
   Rhasspy/piper): GPL-3.0-or-later. It is installed by the user, invoked as a
   separate process by scripts/piper_uk.sh and neither linked into nor
   distributed with this repository. The original Rhasspy/piper is MIT.
+- espeak-ng, used by Piper for Ukrainian phonemization: GPL-3.0-or-later,
+  https://github.com/espeak-ng/espeak-ng. It is part of the external runtime,
+  not distributed or linked here.
 - scripts/piper_uk.sh and docs/piper-voice.md are original contents of this
   repository (CC BY-NC-SA 4.0).
 

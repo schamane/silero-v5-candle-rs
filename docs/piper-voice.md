@@ -17,7 +17,7 @@ the available Silero female voices. `mykyta_v2` stays the preferred male voice.
 
 Piper is a small ONNX-based VITS runtime with an espeak-ng frontend for
 Ukrainian, so no Python model code, no TorchScript and no 48 kHz vocoder port
-are needed. The trade-off is a separate runtime (Python package, GPL-3.0
+are needed. The trade-off is a separate runtime (Python package, GPL-3.0-or-later
 licensed) and a 22050 Hz source model.
 
 ## Model and license
@@ -25,11 +25,15 @@ licensed) and a 22050 Hz source model.
 | Piece | Source | License |
 |---|---|---|
 | Voice model | [RomanStasyshyn/uk_UA-tetiana-high](https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high) | Apache-2.0, text in [`legal/Apache-2.0.txt`](../legal/Apache-2.0.txt) |
+| Training data | [Tetiana subset of ukrainian-tts-datasets](https://github.com/egorsmkv/ukrainian-tts-datasets/tree/master/tetiana) | Apache-2.0 |
 | Piper runtime | [OHF-Voice/piper1-gpl](https://github.com/OHF-Voice/piper1-gpl) (`piper-tts`) | GPL-3.0-or-later, external process, not distributed here |
+| espeak-ng | [espeak-ng/espeak-ng](https://github.com/espeak-ng/espeak-ng) | GPL-3.0-or-later, external phonemizer, not distributed here |
 
 The model files (`tetiana.onnx`, 109 MB, and `tetiana.onnx.json`) are not in
-git; `models/` is ignored. The runtime is invoked as a separate program, so it
-is neither linked into nor redistributed with this repository. The older
+git; `models/` is ignored. The runtime and espeak-ng are invoked as separate programs, so they
+are neither linked into nor redistributed with this repository. The voice model
+card names the Tetiana subset of `ukrainian-tts-datasets` as training data; that
+dataset is Apache-2.0. The older
 [Rhasspy/piper](https://github.com/rhasspy/piper) project is MIT; the current
 `piper-tts` package is GPL-3.0-or-later.
 

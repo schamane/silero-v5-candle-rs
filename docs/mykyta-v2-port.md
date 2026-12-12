@@ -144,7 +144,7 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
 - BatchNorm/LSTM-Numerik auf Metal weicht von der CPU ab; der Smoke-Test hält
   die Abweichung unter 1e-3.
 - 130 MiB Paketgröße; Ladezeit und Speicherbedarf bleiben entsprechend hoch.
-- Lizenz: Silero-Modell, CC BY-NC; Attribution in `NOTICE`, README und
+- Lizenz: Silero-Modell, CC BY-NC-SA 4.0; Attribution in `NOTICE`, README und
   `legal/` ist ergänzt.
 
 ## Nächster Schritt

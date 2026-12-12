@@ -20,7 +20,7 @@ instead of using the v5 ConvNeXt + ISTFT head.
 this package), so the goldens use explicit `+` marks.
 
 Usage: `uv run scripts/export_silero_v4_ua.py /path/to/v4_ua.pt`.
-Output (`models/silero-v4-ua/`) is gitignored (CC BY-NC weights).
+Output (`models/silero-v4-ua/`) is gitignored (CC BY-NC-SA 4.0 weights).
 """
 
 import hashlib

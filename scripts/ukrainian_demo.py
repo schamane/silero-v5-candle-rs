@@ -13,7 +13,7 @@ Beispiele:
     uv run --with torch --with silero-stress scripts/ukrainian_demo.py --text "Привіт, як справи?"
 
 Das Modell wird bei Bedarf von models.silero.ai geladen (88 MB) und unter
-~/.cache/silero/ abgelegt. Es gilt die Silero-Lizenz (CC BY-NC).
+~/.cache/silero/ abgelegt. Es gilt die Silero-Lizenz (CC BY-NC-SA 4.0).
 """
 
 from __future__ import annotations
