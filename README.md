@@ -221,8 +221,9 @@ The dedicated Ukrainian `v4_ua` package is exported with
 `models/silero-v4-ua/`: 48 ASCII symbols, 3 speaker rows, 48 kHz and a direct
 HiFi-GAN/PQMF waveform. The v4 text frontend, loader, acoustic/predictor path and
 48 kHz vocoder run through `Silero::load`; `synthesize` and `synthesize_text`
-work. The WASM bridge loads v4 with `loadV4(config, acoustic)`; the model
-directory is gitignored.
+work. The WASM bridge loads v4 with `loadV4(config, acoustic)` or, with a
+UTF-8 dictionary, `loadV4WithDictionary(config, acoustic, dictionary)`; the
+model directory is gitignored.
 
 ```sh
 cargo run --release --bin silero -- \
@@ -243,7 +244,8 @@ uv run scripts/export_stress_dict.py --lang uk /tmp/uk-stress-dict.gz \
 When the file exists, `Silero::load` applies it to source words before the v4
 transliteration; explicit `+` marks win. The in-memory/WASM v4 loader
 (`Silero::load_v4_ua_from_parts`, `loadV4`) does not read the dictionary file;
-pass `+` there.
+pass `+` there or attach it with `Silero::with_ukrainian_dictionary` (WASM:
+`loadV4WithDictionary`).
 
 ### `mykyta_v2` export (Tacotron2, 48 kHz)
 
@@ -267,7 +269,13 @@ same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.000107). The
 decoder is capped at `ids.len() * 25 / 4` frames (50–1000). CPU synthesis of
 1.88 s audio takes about 0.40 s on the M1 (RTF 0.216); Metal works (max.
 9.2e-5 difference) but is slower (3.49 s), so `DeviceChoice::Auto` stays on the
-CPU for `mykyta_v2` and only an explicit `metal` forces the GPU. Details:
+CPU for `mykyta_v2` and only an explicit `metal` forces the GPU. The optional
+Ukrainian `stress_dict.tsv` is applied before the mykyta_v2 text frontend just
+like for v4_ua; explicit `+` marks win. Generate it with
+`scripts/export_stress_dict.py --lang uk ... models/mykyta-v2/stress_dict.tsv`
+or attach it to an already loaded model with
+`Silero::with_ukrainian_dictionary`. Mit dem generierten Wörterbuch erreicht
+die UK-Hard-Suite **53/60** statt 45/60. Details:
 [`docs/mykyta-v2-port.md`](docs/mykyta-v2-port.md).
 
 ### Ukrainian listening test
@@ -330,8 +338,8 @@ cargo test --release --no-default-features --test golden   # same suite on the C
 cargo test --release --no-default-features --features accelerate --test golden
 cargo test --release --test golden_cis        # Ukrainian sentence against the Python reference
 cargo test --release --test golden_cis_nostress   # 2 CIS-base sentences with the Python accentor
-cargo test --release --test golden_v4              # v4_ua text frontend, parts loader and 2 sentences
-cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder vs deterministic reference, plus CPU/Metal smoke
+cargo test --release --test golden_v4              # v4_ua text frontend, parts loader, dictionary and 2 sentences
+cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder, dictionary, CPU/Metal smoke
 cargo test --release --test mykyta_lengths         # short/long bounds and chunk-boundary determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences
 cargo test --release --test accent_dictionary      # optional stress_dict.tsv + accent_text
@@ -404,7 +412,7 @@ gemessenen Läufe (Standard 11, je Eingabe zwei Aufwärmläufe davor), `MODEL` d
 `SILERO_LANG=uk` schaltet auf den ukrainischen Pfad: Standardmodell
 `models/silero-v5-cis-base-nostress`, Stimme `ukr_igor`, `tests/corpus_uk.txt`.
 `SILERO_LANG=v4` nimmt `models/silero-v4-ua` mit Stimme `mykyta` und demselben
-ukrainischen Corpus.
+ukrainischen Corpus; `SILERO_LANG=mykyta` nimmt `models/mykyta-v2`.
 Die Zahlen der Stände A, B und C stammen aus je einem
 Build desselben Programms gegen den jeweiligen Commit; das Programm im Baum misst nur den
 aktuellen Stand.
@@ -477,12 +485,15 @@ russischen oben vergleichbar.
 buffers through `Silero::load_uk_from_parts` (v5) and
 `Silero::load_v4_ua_from_parts` (v4), splits the text with `split_chunks`, and
 synthesizes one chunk per `next_chunk` call so a worker can yield between
-chunks.
+chunks. The `loadV4WithDictionary(config, acoustic, dictionary)` helper also
+attaches a UTF-8 `stress_dict.tsv`; `loadV4` keeps the explicit-`+` path.
 
 For v5, the constructor takes config, acoustic, `istft_window.safetensors`,
 `accentor.safetensors` and `ngrams.txt`. For v4, use the static
 `UkSilero.loadV4(config, acoustic)` helper; it loads `config.json` and
-`acoustic.safetensors` directly. The constructor rejects v4 packages.
+`acoustic.safetensors` directly. `UkSilero.loadV4WithDictionary(config,
+acoustic, dictionary)` additionally attaches a UTF-8 `stress_dict.tsv`.
+The constructor rejects v4 packages.
 
 ```sh
 cargo build --manifest-path wasm/Cargo.toml \

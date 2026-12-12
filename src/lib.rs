@@ -194,8 +194,9 @@ enum StressModel {
     },
     /// `v5_cis_base_nostress`: ein Akzentor ohne Homograph-Löser.
     Uk(UkrainianAccentor),
-    /// `v4_ua`: optionales ukrainisches Stresswörterbuch, keine n-Gramm-Gewichte.
-    V4Dictionary(StressDictionary),
+    /// `v4_ua`/`mykyta_v2`: optionales ukrainisches Stresswörterbuch, keine
+    /// n-Gramm-Gewichte.
+    Dictionary(StressDictionary),
 }
 
 /// v5-Vocoder: ConvNeXt-Backbone, Spektrum-Kopf und ISTFT.
@@ -504,6 +505,35 @@ impl Silero {
         Self::load_impl(dir, device, true)
     }
 
+    /// Hängt ein ukrainisches `stress_dict.tsv` an ein bereits geladenes
+    /// `v4_ua`- oder `mykyta_v2`-Modell. Für WASM und andere Aufrufer ohne
+    /// Dateisystem; `Silero::load` liest die Datei automatisch aus dem
+    /// Modellverzeichnis.
+    ///
+    /// Vorhandene `+`-Marken im Text bleiben unangetastet; das Wörterbuch setzt
+    /// nur fehlende Markierungen. Die Methode ersetzt ein bereits geladenes
+    /// Wörterbuch.
+    ///
+    /// # Errors
+    ///
+    /// Gibt [`Error::Model`] zurück, wenn die Architektur nicht `v4_ua` oder
+    /// `mykyta_v2` ist oder das TSV syntaktisch ungültig, unsortiert oder doppelt
+    /// ist.
+    pub fn with_ukrainian_dictionary(mut self, tsv: &str) -> Result<Self> {
+        if !matches!(
+            self.config.architecture(),
+            Architecture::V4Ua | Architecture::MykytaV2
+        ) {
+            return Err(Error::model_msg(
+                "with_ukrainian_dictionary expects a v4_ua or mykyta_v2 package",
+            ));
+        }
+        self.stress = Some(StressModel::Dictionary(StressDictionary::from_uk_tsv(
+            tsv.to_owned(),
+        )?));
+        Ok(self)
+    }
+
     /// Lädt ein `v5_cis_base_nostress`-Export aus Speicherpuffern: `config.json`,
     /// `acoustic.safetensors`, `istft_window.safetensors`, `accentor.safetensors`
     /// und `ngrams.txt`. Für WASM, wo es kein Dateisystem gibt.
@@ -575,8 +605,9 @@ impl Silero {
     /// Lädt ein `v4_ua`-Export aus `config.json` und `acoustic.safetensors`.
     /// Für WASM, wo es kein Dateisystem gibt.
     ///
-    /// Optionales `stress_dict.tsv` wird hier nicht gelesen; der Aufrufer markiert
-    /// die Betonung mit `+`.
+    /// Optionales `stress_dict.tsv` wird hier nicht gelesen; der Aufrufer
+    /// markiert die Betonung mit `+` oder ruft
+    /// [`Silero::with_ukrainian_dictionary`] auf.
     ///
     /// # Errors
     ///
@@ -655,8 +686,8 @@ impl Silero {
             }),
             StressConfig::Uk(_) => Some(StressModel::Uk(UkrainianAccentor::load(dir)?)),
             StressConfig::None => match config.architecture() {
-                Architecture::V4Ua if with_dictionary => {
-                    StressDictionary::load_uk(dir)?.map(StressModel::V4Dictionary)
+                Architecture::V4Ua | Architecture::MykytaV2 if with_dictionary => {
+                    StressDictionary::load_uk(dir)?.map(StressModel::Dictionary)
                 }
                 Architecture::V4Ua | Architecture::V5 | Architecture::MykytaV2 => None,
             },
@@ -670,7 +701,7 @@ impl Silero {
     }
 
     fn prepare_text(&self, text: &str) -> PreparedText {
-        if let Some(StressModel::V4Dictionary(dictionary)) = &self.stress {
+        if let Some(StressModel::Dictionary(dictionary)) = &self.stress {
             let source: Vec<char> = text.chars().collect();
             let accented: String = dictionary.accent_uk(&source).into_iter().collect();
             prepare_text_input(&self.config, &accented)
@@ -680,7 +711,8 @@ impl Silero {
     }
 
     /// `true`, wenn das Modell Stress selbst setzt (`v5_ru`, `v5_cis_base_nostress`,
-    /// optional `v5_cis_ext`) oder ein v4_ua-Stresswörterbuch geladen ist.
+    /// optional `v5_cis_ext`) oder ein ukrainisches Stresswörterbuch für `v4_ua`/
+    /// `mykyta_v2` geladen ist.
     #[must_use]
     pub fn has_accentor(&self) -> bool {
         self.stress.is_some()
@@ -688,11 +720,11 @@ impl Silero {
 
     /// `true`, wenn der Akzentor für die Sprache dieser Stimme gilt. Ein
     /// ukrainischer Akzentor im CIS-Paket betrifft nur `ukr_*`-Stimmen; ein
-    /// v4_ua-Stresswörterbuch gilt für alle Stimmen des Pakets.
+    /// Stresswörterbuch für `v4_ua`/`mykyta_v2` gilt für alle Stimmen des Pakets.
     #[must_use]
     pub fn has_accentor_for(&self, voice: &str) -> bool {
         match &self.stress {
-            Some(StressModel::Ru { .. } | StressModel::V4Dictionary(_)) => true,
+            Some(StressModel::Ru { .. } | StressModel::Dictionary(_)) => true,
             Some(StressModel::Uk(_)) => self.config.accentor_matches(voice),
             None => false,
         }
@@ -717,8 +749,9 @@ impl Silero {
     /// entscheidet nur, ob ein paketgebundener ukrainischer Akzentor läuft.
     ///
     /// Die Ausgabe setzt `+` vor den betonten Vokal (`он+а`, `он+и`) und ersetzt `е`
-    /// durch `ё`, wo das Modell es setzt. Bei `v4_ua` läuft das optionale ukrainische
-    /// Wörterbuch vor der Transliteration; die Ausgabe ist bereits ASCII.
+    /// durch `ё`, wo das Modell es setzt. Bei `v4_ua` und `mykyta_v2` läuft das
+    /// optionale ukrainische Wörterbuch vor der Textvorbereitung; bei `v4_ua` ist
+    /// die Ausgabe bereits ASCII.
     ///
     /// Für längeren Text zuerst mit [`split_chunks`] teilen; die Betonung ist wie bei
     /// [`Silero::synthesize_text`] chunkweise.
@@ -853,7 +886,7 @@ impl Silero {
             Some(StressModel::Uk(accentor)) if voice.accent => {
                 Cow::Owned(accentor.accent(sentence, StressOptions::default()))
             }
-            Some(StressModel::Uk(_)) | Some(StressModel::V4Dictionary(_)) | None => {
+            Some(StressModel::Uk(_)) | Some(StressModel::Dictionary(_)) | None => {
                 Cow::Borrowed(sentence)
             }
         };

@@ -1,8 +1,9 @@
 //! Pins the hard-case stress-suite scores from `tests/data/`.
 //!
 //! RU requires `models/silero-v5-ru` with the generated `stress_dict.tsv`;
-//! UK requires `models/silero-v5-cis-base-nostress`. Missing inputs skip the
-//! test unless `SILERO_REQUIRE_GOLDEN` is set.
+//! UK requires `models/silero-v5-cis-base-nostress`; the mykyta_v2 score also
+//! requires `models/mykyta-v2/stress_dict.tsv`. Missing inputs skip the test
+//! unless `SILERO_REQUIRE_GOLDEN` is set.
 
 use std::fs;
 use std::io::Write;
@@ -141,5 +142,16 @@ fn uk_hard_suite_keeps_45_of_60() {
         "ukr_igor",
         45,
         false,
+    );
+}
+
+#[test]
+fn mykyta_hard_suite_keeps_53_of_60_with_dictionary() {
+    run(
+        "models/mykyta-v2",
+        "stress_hard60_uk.json",
+        "mykyta",
+        53,
+        true,
     );
 }

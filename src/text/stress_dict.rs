@@ -43,6 +43,16 @@ impl StressDictionary {
         Self::load_with(dir, |ch| UK_VOWELS.contains(ch))
     }
 
+    /// Parst ein ukrainisches Wörterbuch aus einem bereits gelesenen TSV-String.
+    ///
+    /// # Errors
+    ///
+    /// Wie [`StressDictionary::parse_with`]; die Fehlermeldungen nennen
+    /// `stress_dict.tsv` und die Zeile.
+    pub(crate) fn from_uk_tsv(data: String) -> Result<Self> {
+        Self::parse_with(data, |ch| UK_VOWELS.contains(ch))
+    }
+
     fn load_with(dir: &Path, vowel: impl Fn(char) -> bool) -> Result<Option<Self>> {
         let path = dir.join("stress_dict.tsv");
         let data = match fs::read_to_string(&path) {

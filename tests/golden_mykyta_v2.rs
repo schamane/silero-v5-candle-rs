@@ -63,6 +63,59 @@ fn mykyta_v2_pipeline_matches_deterministic_reference() {
     assert!(diff < 1e-3, "mykyta_v2 audio diff {diff} >= 1e-3");
 }
 
+#[test]
+fn mykyta_v2_attached_dictionary_stresses_known_words() {
+    if cfg!(debug_assertions) {
+        skip("mykyta_v2-Wörterbuchtest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2");
+    if !dir.join("acoustic.safetensors").is_file() {
+        skip("models/mykyta-v2 fehlt");
+        return;
+    }
+    let model = Silero::load_with_device(&dir, &Device::Cpu)
+        .expect("mykyta_v2-Modell lädt")
+        .with_ukrainian_dictionary("воду\t2\nруку\t2\n")
+        .expect("Wörterbuch wird angehängt");
+
+    let accented = model
+        .accent_text("Вона взяла його за руку і випила воду.", VOICE)
+        .expect("Wörterbuch betont");
+    assert!(
+        accented.contains("р+уку") && accented.contains("в+оду"),
+        "Wörterbuchbetonung fehlt: {accented:?}"
+    );
+
+    let manual = model
+        .accent_text(TEXT, VOICE)
+        .expect("explizite Marken bleiben");
+    assert_eq!(manual, "я любл+ю нос+ити в+оду.");
+}
+
+#[test]
+fn mykyta_v2_file_dictionary_is_loaded_automatically() {
+    if cfg!(debug_assertions) {
+        skip("mykyta_v2-Wörterbuchtest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2");
+    if !dir.join("stress_dict.tsv").is_file() {
+        skip("models/mykyta-v2/stress_dict.tsv fehlt");
+        return;
+    }
+    let model =
+        Silero::load_with_device(&dir, &Device::Cpu).expect("mykyta_v2-Modell mit Wörterbuch lädt");
+    assert!(model.has_accentor(), "Wörterbuch muss geladen sein");
+    let accented = model
+        .accent_text("Вона взяла його за руку.", VOICE)
+        .expect("Wörterbuch betont");
+    assert!(
+        accented.contains("р+уку"),
+        "руку nicht aus dem Dateiwörterbuch betont: {accented:?}"
+    );
+}
+
 /// Metal-Smoke-Test: derselbe Text muss auf CPU und Metal bis auf Rundung
 /// übereinstimmen. Der Metal-Pfad ist auf dem M1 gut 10× langsamer als die CPU
 /// (RTF 1,86 statt 0,216), bleibt aber der einzige GPU-Pfad; ohne Metal-Gerät

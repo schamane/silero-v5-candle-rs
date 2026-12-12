@@ -223,7 +223,10 @@ a deterministic golden; `src/acoustic/tacotron2.rs`, `src/vocoder/hifigan_v2.rs`
 and `run_mykyta_v2` implement the pipeline. The TorchScript prenet hardcodes
 dropout in inference; the Rust port uses a fixed xorshift64* mask sequence
 (seed 1). Golden diff 0,000107; `mykyta_v2_metal_matches_cpu` covers Metal and
-`tests/mykyta_lengths.rs` covers the frame cap. WASM is a documented non-goal
+`tests/mykyta_lengths.rs` covers the frame cap. An optional `stress_dict.tsv`
+is loaded before the mykyta_v2 text frontend (or attached with
+`Silero::with_ukrainian_dictionary`); explicit `+` marks win. With the
+dictionary the UK hard suite reaches 53/60 instead of 45/60. WASM is a documented non-goal
 (~130 MiB, no `loadV2`); licence/attribution is in `NOTICE`, `legal/` and README.
 E1–E8 are documented in `docs/akanye-experimente.md`.
 

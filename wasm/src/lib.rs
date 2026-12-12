@@ -45,6 +45,22 @@ impl UkSilero {
         Ok(Self::from_model(model))
     }
 
+    /// Loads a `v4_ua` export and attaches the optional Ukrainian
+    /// `stress_dict.tsv` from a UTF-8 string. Use [`UkSilero::load_v4`] when
+    /// the caller supplies explicit `+` marks instead.
+    #[wasm_bindgen(js_name = loadV4WithDictionary)]
+    pub fn load_v4_with_dictionary(
+        config_json: String,
+        acoustic: Vec<u8>,
+        dictionary: String,
+    ) -> Result<UkSilero, JsValue> {
+        let model = Silero::load_v4_ua_from_parts(&config_json, acoustic)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?
+            .with_ukrainian_dictionary(&dictionary)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self::from_model(model))
+    }
+
     fn from_model(model: Silero) -> Self {
         Self {
             model,

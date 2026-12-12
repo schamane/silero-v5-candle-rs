@@ -4,7 +4,8 @@
 //! (weitere Modi: `load`, `rss`, `dump`, `cold`). `RUNS` setzt die Zahl der gemessenen
 //! Läufe, `MODEL` den Modellordner, `VOICE` die Stimme. `SILERO_LANG=uk` schaltet auf
 //! Ukrainisch (`models/silero-v5-cis-base-nostress`, `tests/corpus_uk.txt`),
-//! `SILERO_LANG=v4` auf das v4_ua-Paket (`models/silero-v4-ua`, Stimme `mykyta`).
+//! `SILERO_LANG=v4` auf das v4_ua-Paket (`models/silero-v4-ua`, Stimme `mykyta`)
+//! und `SILERO_LANG=mykyta` auf `models/mykyta-v2` (Stimme `mykyta`).
 //! Ohne Argumente tut das Programm nichts, damit `cargo test --all-targets` es
 //! gefahrlos mitbaut und startet.
 
@@ -29,18 +30,22 @@ fn language() -> String {
 }
 
 fn ukrainian() -> bool {
-    language().eq_ignore_ascii_case("uk") || v4()
+    language().eq_ignore_ascii_case("uk") || v4() || mykyta()
 }
 
 fn v4() -> bool {
     language().eq_ignore_ascii_case("v4")
 }
 
+fn mykyta() -> bool {
+    language().eq_ignore_ascii_case("mykyta")
+}
+
 fn voice() -> String {
     if let Ok(voice) = std::env::var("VOICE") {
         return voice;
     }
-    if v4() {
+    if v4() || mykyta() {
         "mykyta".to_owned()
     } else if ukrainian() {
         "ukr_igor".to_owned()
@@ -50,7 +55,7 @@ fn voice() -> String {
 }
 
 fn short_text() -> &'static str {
-    if v4() {
+    if v4() || mykyta() {
         SHORT_V4
     } else if ukrainian() {
         SHORT_UK
@@ -96,6 +101,8 @@ fn text(kind: &str) -> Res<String> {
 fn model(dev: &str) -> Res<Silero> {
     let default = if v4() {
         "models/silero-v4-ua"
+    } else if mykyta() {
+        "models/mykyta-v2"
     } else if ukrainian() {
         "models/silero-v5-cis-base-nostress"
     } else {

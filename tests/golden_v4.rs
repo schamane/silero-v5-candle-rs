@@ -252,3 +252,27 @@ fn v4_ua_loader_rejects_v5_config() {
         "Fehler nennt den falschen Konstruktor: {error}"
     );
 }
+
+#[test]
+fn v4_ua_attached_dictionary_stresses_known_words() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v4_ua-Wörterbuchtest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua");
+    if !dir.join("acoustic.safetensors").is_file() {
+        skip_or_fail("models/silero-v4-ua fehlt");
+        return;
+    }
+    let model = Silero::load_reference_with_device(&dir, &Device::Cpu)
+        .expect("v4_ua-Referenzmodell lädt")
+        .with_ukrainian_dictionary("руку\t2\n")
+        .expect("Wörterbuch wird angehängt");
+    let accented = model
+        .accent_text("Вона взяла його за руку.", "mykyta")
+        .expect("Wörterbuch betont");
+    assert!(
+        accented.contains("r+uku"),
+        "руку nicht aus dem angehängten Wörterbuch betont: {accented:?}"
+    );
+}
