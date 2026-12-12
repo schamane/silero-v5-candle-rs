@@ -10,6 +10,9 @@ uses the position only for words it does not already find in `exceptions.tsv`.
 
 Source used by the 60-sentence benchmark:
 https://github.com/eugenysilin/russian-ukrainian-stress-data (CC BY-SA 4.0)
+
+Use `--lang uk` for the Ukrainian v4_ua dictionary; the default remains the
+Russian dictionary used by `v5_ru`.
 """
 
 import argparse
@@ -17,17 +20,20 @@ import gzip
 import sys
 from pathlib import Path
 
-VOWELS = set("аеёиоуыэюя")
+VOWELS = {
+    "ru": set("аеёиоуыэюя"),
+    "uk": set("аеєиіїоуюя"),
+}
 
 
-def position(word: str, raw: str, line_no: int) -> int:
+def position(word: str, raw: str, line_no: int, vowels: set[str]) -> int:
     try:
         value = int(raw)
     except ValueError as error:
         raise SystemExit(f"{line_no}: ungültige Position {raw!r}") from error
     if value < 1 or value > len(word):
         raise SystemExit(f"{line_no}: Position {value} außerhalb von {word!r}")
-    if word[value - 1] not in VOWELS:
+    if word[value - 1] not in vowels:
         raise SystemExit(f"{line_no}: Position {value} zeigt in {word!r} auf {word[value - 1]!r}")
     return value
 
@@ -36,8 +42,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="input .tsv oder .tsv.gz")
     parser.add_argument("output", type=Path, help="output stress_dict.tsv")
+    parser.add_argument(
+        "--lang",
+        choices=sorted(VOWELS),
+        default="ru",
+        help="Vokalsatz: ru (Standard) oder uk für v4_ua",
+    )
     args = parser.parse_args()
 
+    vowels = VOWELS[args.lang]
     opener = gzip.open if args.source.suffix == ".gz" else open
     entries: dict[str, int] = {}
     with opener(args.source, "rt", encoding="utf-8") as handle:
@@ -50,7 +63,7 @@ def main() -> None:
             except ValueError as error:
                 raise SystemExit(f"{line_no}: erwartet word<TAB>position") from error
             word = word.strip().lower()
-            value = position(word, raw.strip(), line_no)
+            value = position(word, raw.strip(), line_no, vowels)
             old = entries.get(word)
             if old is not None and old != value:
                 raise SystemExit(f"{line_no}: {word!r} hat {old} und {value}")

@@ -7,7 +7,7 @@ use candle_nn::{Conv1d, Conv1dConfig, Linear, Module, VarBuilder};
 use super::hourglass::HourGlass;
 use super::predictors::Predictors;
 use super::transformer::{ForwardTransformer, embedding, speaker_vector};
-use crate::config::MAX_POSITIONS;
+use crate::config::{Architecture, Config, MAX_POSITIONS};
 
 pub(crate) struct Tacotron {
     embedding: Tensor,
@@ -25,6 +25,7 @@ impl Tacotron {
         device: &Device,
         symbol_count: usize,
         speaker_count: usize,
+        mel_bins: usize,
     ) -> Result<Self> {
         let embedding = super::transformer::embedding_table(vb.pp("embedding"), symbol_count, 128)?;
         let speaker_embedding =
@@ -41,7 +42,7 @@ impl Tacotron {
             vb.pp("pitch_proj"),
         )?;
         let decoder = HourGlass::load(vb.pp("decoder"))?;
-        let lin = candle_nn::linear(128, 192, vb.pp("lin"))?;
+        let lin = candle_nn::linear(128, mel_bins, vb.pp("lin"))?;
         Ok(Self {
             embedding,
             speaker_embedding,
@@ -106,9 +107,14 @@ pub(crate) fn length_regulate(x: &Tensor, dur: &[u32]) -> Result<Tensor> {
     x.index_select(&indices, 1)
 }
 
-/// `exp(pred) - 1`, negativ auf 0, `round`, `/ durs_rate`, `round`, dann die
-/// vier festen Korrekturen. `torch.round` rundet Halbwerte gerade.
-pub(crate) fn postprocess_durations(raw: &Tensor, durs_rate: f32) -> Result<Vec<u32>> {
+/// `exp(pred) - 1`, negativ auf 0, `round`, `/ durs_rate`, `round`. v5 wendet
+/// danach die vier festen Rande-Korrekturen an; v4_ua übernimmt die gerundeten
+/// Dauern unverändert. `torch.round` rundet Halbwerte gerade.
+pub(crate) fn postprocess_durations(
+    raw: &Tensor,
+    durs_rate: f32,
+    architecture: Architecture,
+) -> Result<Vec<u32>> {
     let rows = raw.to_vec2::<f32>()?;
     let values = &rows[0];
     let mut dur: Vec<f32> = values
@@ -120,15 +126,17 @@ pub(crate) fn postprocess_durations(raw: &Tensor, durs_rate: f32) -> Result<Vec<
     if len < 3 {
         candle_core::bail!("Sequenz zu kurz für die Dauer-Korrekturen: {len} < 3 Symbole");
     }
-    if dur[0] > 5.0 {
-        dur[0] = 5.0;
-    }
-    if dur[len - 1] > 7.0 {
-        dur[len - 1] = 7.0;
-    }
-    dur[len - 2] = 13.0;
-    if dur[len - 3] > 13.0 {
-        dur[len - 3] = 13.0;
+    if architecture == Architecture::V5 {
+        if dur[0] > 5.0 {
+            dur[0] = 5.0;
+        }
+        if dur[len - 1] > 7.0 {
+            dur[len - 1] = 7.0;
+        }
+        dur[len - 2] = 13.0;
+        if dur[len - 3] > 13.0 {
+            dur[len - 3] = 13.0;
+        }
     }
     Ok(dur.into_iter().map(|value| value as u32).collect())
 }
@@ -150,6 +158,7 @@ pub(crate) fn update_pitch(pitch: &Tensor) -> Result<Tensor> {
 pub(crate) struct Acoustic {
     tacotron: Tacotron,
     pub predictors: Predictors,
+    architecture: Architecture,
 }
 
 #[cfg_attr(
@@ -173,17 +182,21 @@ pub struct AcousticOutput {
 }
 
 impl Acoustic {
-    pub(crate) fn load(
-        vb: VarBuilder,
-        device: &Device,
-        symbol_count: usize,
-        speaker_count: usize,
-    ) -> Result<Self> {
-        let tacotron = Tacotron::load(vb.pp("tacotron"), device, symbol_count, speaker_count)?;
-        let predictors = Predictors::load(vb, device, symbol_count, speaker_count)?;
+    pub(crate) fn load(vb: VarBuilder, device: &Device, config: &Config) -> Result<Self> {
+        let architecture = config.architecture();
+        let tacotron = Tacotron::load(
+            vb.pp("tacotron"),
+            device,
+            config.symbol_count(),
+            config.speaker_count(),
+            architecture.mel_bins(),
+        )?;
+        let predictors =
+            Predictors::load(vb, device, config.symbol_count(), config.speaker_count())?;
         Ok(Self {
             tacotron,
             predictors,
+            architecture,
         })
     }
 
@@ -192,7 +205,7 @@ impl Acoustic {
             candle_core::bail!("Sequenz zu lang: {} Symbole > {MAX_POSITIONS}", ids.len());
         }
         let dur_raw = self.predictors.durations(ids, speaker_id)?;
-        let dur = postprocess_durations(&dur_raw, 1.0)?;
+        let dur = postprocess_durations(&dur_raw, 1.0, self.architecture)?;
         let frames: usize = dur.iter().map(|d| *d as usize).sum();
         if frames > MAX_POSITIONS {
             candle_core::bail!("Audio zu lang: {frames} Frames > {MAX_POSITIONS}");
@@ -216,17 +229,134 @@ impl Acoustic {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use candle_core::DType;
+
     use super::*;
+    use crate::config::{Architecture, Config};
+    use crate::vocoder::hifigan::HifiGan;
+
+    fn max_abs_diff(got: &Tensor, want: &Tensor) -> f32 {
+        assert_eq!(got.dims(), want.dims(), "Shape weicht ab");
+        got.sub(want)
+            .and_then(|diff| diff.abs())
+            .and_then(|diff| diff.max_all())
+            .and_then(|max| max.to_scalar::<f32>())
+            .expect("Differenz berechenbar")
+    }
+
+    fn skip_or_fail(reason: &str) {
+        if std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some() {
+            panic!("{reason}");
+        }
+        eprintln!("SKIP: {reason}");
+    }
 
     #[test]
     fn three_tokens_are_postprocessed() {
         let raw = Tensor::from_vec(vec![7f32.ln(), 2f32.ln(), 30f32.ln()], (1, 3), &Device::Cpu)
             .expect("Tensor aus drei Werten");
-        let dur = postprocess_durations(&raw, 1.0).expect("Dauern werden nachbearbeitet");
+        let dur = postprocess_durations(&raw, 1.0, Architecture::V5)
+            .expect("Dauern werden nachbearbeitet");
         assert_eq!(
             dur,
             vec![5, 13, 7],
             "exp(raw) - 1 = [6, 1, 29] before the corrections"
         );
+    }
+
+    #[test]
+    fn v4_durations_have_no_v5_corrections() {
+        let raw = Tensor::from_vec(vec![7f32.ln(), 2f32.ln(), 30f32.ln()], (1, 3), &Device::Cpu)
+            .expect("Tensor aus drei Werten");
+        let dur = postprocess_durations(&raw, 1.0, Architecture::V4Ua)
+            .expect("Dauern werden nachbearbeitet");
+        assert_eq!(dur, vec![6, 1, 29], "v4 korrigiert die Ränder nicht");
+    }
+
+    #[test]
+    fn v4_ua_acoustic_matches_python() {
+        if cfg!(debug_assertions) {
+            skip_or_fail("v4_ua-Golden braucht --release");
+            return;
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua");
+        let config_path = dir.join("config.json");
+        let weights = dir.join("acoustic.safetensors");
+        let golden_path = dir.join("golden/uk-0.safetensors");
+        if !config_path.is_file() || !weights.is_file() || !golden_path.is_file() {
+            skip_or_fail("models/silero-v4-ua fehlt");
+            return;
+        }
+
+        let config = Config::load(&config_path).expect("v4_ua config lädt");
+        assert_eq!(config.architecture(), Architecture::V4Ua);
+        assert_eq!(config.architecture().mel_bins(), 128);
+
+        // SAFETY: Die Golden-Dateien werden während des Mappings nicht verändert.
+        let vb = unsafe {
+            VarBuilder::from_mmaped_safetensors(
+                std::slice::from_ref(&weights),
+                DType::F32,
+                &Device::Cpu,
+            )
+            .expect("v4_ua-Gewichte mappen")
+        };
+        let vocoder = HifiGan::load(vb.clone().pp("vocoder")).expect("v4_ua vocoder lädt");
+        let acoustic =
+            Acoustic::load(vb, &Device::Cpu, &config).expect("v4_ua akustisches Modell lädt");
+
+        let golden =
+            candle_core::safetensors::load(&golden_path, &Device::Cpu).expect("Golden lädt");
+        let ids = golden
+            .get("sequence")
+            .expect("sequence im Golden")
+            .to_dtype(DType::U32)
+            .expect("sequence als u32")
+            .to_vec2::<u32>()
+            .expect("sequence als 2-D")
+            .remove(0);
+        let out = acoustic.forward(&ids, 0).expect("v4_ua acoustic forward");
+
+        let expected_dur: Vec<u32> = golden
+            .get("dur")
+            .expect("dur im Golden")
+            .to_vec2::<f32>()
+            .expect("dur als 2-D")
+            .remove(0)
+            .into_iter()
+            .map(|value| value as u32)
+            .collect();
+        assert_eq!(out.dur, expected_dur, "v4_ua Dauern weichen ab");
+
+        let pitch_diff = max_abs_diff(&out.pitch, golden.get("pitch").expect("pitch im Golden"));
+        assert!(pitch_diff < 1e-3, "v4_ua pitch diff {pitch_diff} >= 1e-3");
+        let mel_diff = max_abs_diff(&out.mel, golden.get("mel").expect("mel im Golden"));
+        assert!(mel_diff < 5e-3, "v4_ua mel diff {mel_diff} >= 5e-3");
+
+        let golden_mel = golden.get("mel").expect("mel im Golden");
+        let golden_audio = golden.get("audio").expect("audio im Golden");
+        let audio_from_golden_mel = vocoder
+            .forward(golden_mel)
+            .expect("v4_ua vocoder forward mit Golden-Mel")
+            .squeeze(0)
+            .expect("Audio ohne Batch-Dimension");
+        let golden_audio_diff = max_abs_diff(&audio_from_golden_mel, golden_audio);
+        eprintln!("v4_ua: mel_diff={mel_diff}, audio(golden mel) diff={golden_audio_diff}");
+        assert!(
+            golden_audio_diff < 5e-3,
+            "v4_ua vocoder audio diff {golden_audio_diff} >= 5e-3"
+        );
+
+        let audio = vocoder
+            .forward(&out.mel)
+            .expect("v4_ua vocoder forward")
+            .squeeze(0)
+            .expect("Audio ohne Batch-Dimension");
+        let audio_diff = max_abs_diff(&audio, golden_audio);
+        // Der Acoustic-Mel-Diff (<=5e-3) wird vom HiFi-GAN auf ~7.3e-3 verstärkt.
+        // Der Vocoder selbst liegt mit dem Golden-Mel bei 1.4e-5.
+        assert!(audio_diff < 1e-2, "v4_ua audio diff {audio_diff} >= 1e-2");
     }
 }

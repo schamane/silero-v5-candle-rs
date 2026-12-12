@@ -45,3 +45,28 @@ ersten Runden sind langsamer (Shader-Cache und Takt): die Rundenmediane fallen v
 Die russischen und ukrainischen Zahlen sind nicht direkt vergleichbar: anderes Modell,
 andere Stimme, andere Texte und damit andere Audiodauern. Innerhalb dieser Messung
 gelten dieselben Bedingungen für CPU und Metal.
+
+## v4_ua (experimentell)
+
+Zusätzliche Messung vom 2026-12-10 auf demselben M1: Modell
+`models/silero-v4-ua`, Stimme `mykyta`, `SILERO_LANG=v4`, sonst dieselbe
+Methodik (kurz = 1,91 s Audio, lang = 23,09 s, Corpus = 60,64 s). Rohdaten
+stehen unter `v4` in [messungen-uk-rohdaten.json](messungen-uk-rohdaten.json).
+
+| Upsample-Pfad | kurz ms | lang ms | Corpus ms |
+|---|---:|---:|---:|
+| `padding`/`output_padding` (alt) | 90,2 | 1088,5 | 1221,5 |
+| `padding = 0` + `narrow` (neu) | 90,9 | 1118,8 | 1212,6 |
+| alt, `accelerate` | 85,5 | 1056,6 | 1285,1 |
+| neu, `accelerate` | 83,7 | 1077,2 | 1201,8 |
+
+Der erwartete große CPU-Gewinn bleibt aus: die vier transponierten Faltungen
+sind nur ein kleiner Teil der v4-FLOPs, die ResBlock-Convs mit Kernel 11
+dominieren. Der neue Pfad bleibt trotzdem drin, weil er candles col2im/GEMM
+nutzt und die Goldens unverändert bestehen; die Messung ist als neutrale
+A/B-Referenz dokumentiert.
+
+Speicher (Corpus, `synthesize_text`): Entwicklungsmessung 1,73 GiB Peak mit 8
+parallelen Chunks und 0,84 GiB mit 2; der aktuelle 4-Thread-Default maß in drei
+Läufen 1,17–1,20 GiB (Median 1,19 GiB, Rohdaten unter `v4.rss`). Deshalb nutzt v4_ua vier Chunks
+(`src/lib.rs`, R-TTS-38).

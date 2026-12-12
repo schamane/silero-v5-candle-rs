@@ -1,6 +1,6 @@
 # Wiederholbare Prüfungen. `make lint-rust` ist der Torwächter, den die
 # README-Befehle verwenden.
-.PHONY: fmt lint-rust check-docs check-linux test test-debug test-release test-release-cpu test-release-accelerate check
+.PHONY: fmt lint-rust check-docs check-linux test test-debug test-release test-release-cpu test-release-accelerate listen-uk piper-uk check
 
 fmt:
 	cargo fmt --all
@@ -34,6 +34,15 @@ test-release-cpu:
 
 test-release-accelerate:
 	cargo test --release --workspace --all-targets --no-default-features --features accelerate
+
+# Ukrainischer Hörtest: erzeugt listening/uk/*.wav (nicht im Git).
+listen-uk:
+	./listening/generate-uk.sh
+
+# Weibliche ukrainische Stimme über den nativen Piper-Sidecar; bricht mit
+# Download-/Installationshinweis ab, wenn Modell oder piper fehlen.
+piper-uk:
+	./scripts/piper_uk.sh --out listening/piper-uk.wav -- "Я любл+ю нос+ити в+оду."
 
 check-docs:
 	./scripts/check_docs.sh

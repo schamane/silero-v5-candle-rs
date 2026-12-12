@@ -4,5 +4,7 @@
 __pycache__/
 .venv/
 *.wav
+/listening/uk/
+/listening/akanye/
 /wasm/target/
 /wasm/pkg/

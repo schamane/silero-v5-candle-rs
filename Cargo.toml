@@ -24,7 +24,7 @@ version = "0.3.0"
 edition = "2024"
 # Let-Chains (`if let ... && ...`) und Edition 2024 verlangen 1.88.
 rust-version = "1.88"
-description = "Silero v5 TTS in Rust (candle): v5_ru, v5_cis_ext and v5_cis_base_nostress"
+description = "Silero TTS in Rust (candle): v5_ru, v5_cis_ext, v5_cis_base_nostress, v4_ua and mykyta_v2"
 license = "CC-BY-NC-SA-4.0"
 readme = "README.md"
 repository = "https://github.com/schamane/silero-v5-candle-rs"

@@ -16,10 +16,10 @@ for t in $(rg -oN --no-filename 'make [a-z][a-z-]*' $DOCS | awk '{print $2}' | s
   skip "$t" || rg -q "^$t:" Makefile || miss "make target $t"
 done
 # integration tests: --test NAME and tests/NAME.rs
-for t in $(rg -oN --no-filename -e '--test [a-z_]+' $DOCS | awk '{print $2}' | sort -u); do
+for t in $(rg -oN --no-filename -e '--test [a-z0-9_]+' $DOCS | awk '{print $2}' | sort -u); do
   [ -f "tests/$t.rs" ] || miss "test $t"
 done
-for f in $(rg -oN --no-filename 'tests/[a-z_]+\.rs' $DOCS | sort -u); do
+for f in $(rg -oN --no-filename 'tests/[a-z0-9_]+\.rs' $DOCS | sort -u); do
   [ -f "$f" ] || miss "$f"
 done
 # scripts and src files
@@ -29,7 +29,7 @@ done
 # CLI flags: --long options must appear in a source file or Makefile
 for f in $(rg -oN --no-filename -e '`--[a-z][a-z-]+' $DOCS | tr -d '`' | sort -u); do
   case "$f" in --models|--release|--test|--features|--no-default-features|--all-features|--locked|--workspace|--all-targets|--lib|--target|--help|--example) continue;; esac
-  rg -q -F -e "$f" src examples benches Makefile Cargo.toml || miss "flag $f"
+  rg -q -F -e "$f" src examples benches scripts Makefile Cargo.toml || miss "flag $f"
 done
 # backticked CamelCase identifiers and snake_case functions
 for s in $(rg -oN --no-filename '`(Silero::)?[A-Za-z_]+(\(\))?`' $DOCS | tr -d '`' | sed 's/^Silero:://; s/()$//' | rg '^([A-Z][a-z]+[A-Za-z]+|[a-z]+_[a-z_]+)$' | sort -u); do

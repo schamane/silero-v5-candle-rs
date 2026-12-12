@@ -3,9 +3,10 @@
 //! Aufruf: `cargo bench --bench sbench -- run <cpu|metal> short,long,corpus[,chunks]`
 //! (weitere Modi: `load`, `rss`, `dump`, `cold`). `RUNS` setzt die Zahl der gemessenen
 //! Läufe, `MODEL` den Modellordner, `VOICE` die Stimme. `SILERO_LANG=uk` schaltet auf
-//! Ukrainisch (`models/silero-v5-cis-base-nostress`, `tests/corpus_uk.txt`). Ohne
-//! Argumente tut das Programm nichts, damit `cargo test --all-targets` es gefahrlos
-//! mitbaut und startet.
+//! Ukrainisch (`models/silero-v5-cis-base-nostress`, `tests/corpus_uk.txt`),
+//! `SILERO_LANG=v4` auf das v4_ua-Paket (`models/silero-v4-ua`, Stimme `mykyta`).
+//! Ohne Argumente tut das Programm nichts, damit `cargo test --all-targets` es
+//! gefahrlos mitbaut und startet.
 
 use silero_v5_candle::{DeviceChoice, Silero};
 use std::error::Error;
@@ -16,23 +17,46 @@ type Res<T> = Result<T, Box<dyn Error>>;
 
 const SHORT_RU: &str = "Привет, как у тебя дела сегодня?";
 const SHORT_UK: &str = "Привіт, як у тебе сьогодні справи?";
+const SHORT_V4: &str = "Я любл+ю нос+ити в+оду.";
 const USAGE: &str = "usage: sbench run <cpu|metal> <short,long,corpus[,chunks]> | load <dev> | rss <dev> | cold <dev> | dump <dev> <kind> <file>";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+fn language() -> String {
+    std::env::var("SILERO_LANG").unwrap_or_default()
+}
+
 fn ukrainian() -> bool {
-    std::env::var("SILERO_LANG").is_ok_and(|value| value.eq_ignore_ascii_case("uk"))
+    language().eq_ignore_ascii_case("uk") || v4()
+}
+
+fn v4() -> bool {
+    language().eq_ignore_ascii_case("v4")
 }
 
 fn voice() -> String {
-    std::env::var("VOICE")
-        .unwrap_or_else(|_| if ukrainian() { "ukr_igor" } else { "baya" }.to_owned())
+    if let Ok(voice) = std::env::var("VOICE") {
+        return voice;
+    }
+    if v4() {
+        "mykyta".to_owned()
+    } else if ukrainian() {
+        "ukr_igor".to_owned()
+    } else {
+        "baya".to_owned()
+    }
 }
 
 fn short_text() -> &'static str {
-    if ukrainian() { SHORT_UK } else { SHORT_RU }
+    if v4() {
+        SHORT_V4
+    } else if ukrainian() {
+        SHORT_UK
+    } else {
+        SHORT_RU
+    }
 }
 
 fn corpus() -> Res<Vec<String>> {
@@ -70,7 +94,9 @@ fn text(kind: &str) -> Res<String> {
 }
 
 fn model(dev: &str) -> Res<Silero> {
-    let default = if ukrainian() {
+    let default = if v4() {
+        "models/silero-v4-ua"
+    } else if ukrainian() {
         "models/silero-v5-cis-base-nostress"
     } else {
         "models/silero-v5-ru"

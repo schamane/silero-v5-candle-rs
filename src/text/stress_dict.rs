@@ -12,6 +12,7 @@ use std::path::Path;
 use crate::Result;
 use crate::error::{Error, io_at};
 use crate::text::accentor::is_vowel;
+use crate::text::accentor_uk::{VOWELS as UK_VOWELS, tokenize as tokenize_uk};
 
 /// Sortierte Wörterbuchzeilen als Byte-Offsets in `data`; kein `String` je Eintrag.
 pub(crate) struct StressDictionary {
@@ -27,19 +28,35 @@ impl StressDictionary {
     /// Gibt [`Error::Io`] zurück, wenn die Datei nicht gelesen werden kann, und
     /// [`Error::Model`], wenn sie leer, unsortiert, doppelt oder syntaktisch ungültig ist.
     pub(crate) fn load(dir: &Path) -> Result<Option<Self>> {
+        Self::load_with(dir, is_vowel)
+    }
+
+    /// Lädt ein ukrainisches `stress_dict.tsv` aus `dir`; `None`, wenn die Datei fehlt.
+    ///
+    /// Die Ukraine-Vokale sind `аеєиіїоуюя`; der Parser prüft die Position wie beim
+    /// russischen Wörterbuch.
+    ///
+    /// # Errors
+    ///
+    /// Wie [`StressDictionary::load`].
+    pub(crate) fn load_uk(dir: &Path) -> Result<Option<Self>> {
+        Self::load_with(dir, |ch| UK_VOWELS.contains(ch))
+    }
+
+    fn load_with(dir: &Path, vowel: impl Fn(char) -> bool) -> Result<Option<Self>> {
         let path = dir.join("stress_dict.tsv");
         let data = match fs::read_to_string(&path) {
             Ok(data) => data,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(io_at(path)(error)),
         };
-        Self::parse(data)
+        Self::parse_with(data, vowel)
             .map(Some)
             .map_err(|error| Error::model_msg(format!("{}: {error}", path.display())))
     }
 
     /// Parst die Datei und validiert Sortierung, Eindeutigkeit und Vokalposition.
-    fn parse(data: String) -> Result<Self> {
+    fn parse_with(data: String, vowel: impl Fn(char) -> bool) -> Result<Self> {
         let mut lines = Vec::new();
         let mut offset = 0usize;
         let mut previous: Option<&str> = None;
@@ -76,7 +93,7 @@ impl StressDictionary {
                     line_no + 1
                 )));
             };
-            if !is_vowel(stressed) {
+            if !vowel(stressed) {
                 return Err(Error::model_msg(format!(
                     "stress_dict.tsv: Position {position} zeigt in {word:?} auf {stressed:?}, keinen Vokal (Zeile {})",
                     line_no + 1
@@ -111,6 +128,30 @@ impl StressDictionary {
         position.parse::<usize>().ok()?.checked_sub(1)
     }
 
+    /// Setzt für bekannte ukrainische Wörter `+` vor den betonten Vokal.
+    ///
+    /// Die Satzzeichen und Bindestriche bleiben unverändert; Wörter mit einer
+    /// vorhandenen `+`-Marke werden nicht angefasst. Der Aufrufer führt den Text
+    /// danach durch das v4-Textfrontend.
+    pub(crate) fn accent_uk(&self, sentence: &[char]) -> Vec<char> {
+        let mut output = Vec::with_capacity(sentence.len());
+        for token in tokenize_uk(sentence) {
+            if !token.process || token.clean.contains(&'+') {
+                output.extend(token.raw);
+                continue;
+            }
+            let Some(position) = self.stress(&lookup_key(&token.clean)) else {
+                output.extend(token.raw);
+                continue;
+            };
+            let at = position.min(token.raw.len());
+            output.extend_from_slice(&token.raw[..at]);
+            output.push('+');
+            output.extend_from_slice(&token.raw[at..]);
+        }
+        output
+    }
+
     fn entry(&self, offset: usize) -> (&str, &str) {
         let end = self.data[offset..]
             .find('\n')
@@ -123,12 +164,55 @@ impl StressDictionary {
     }
 }
 
+/// Wörterbuchschlüssel eines Tokens.
+///
+/// `hyphen_parts` hängt allen Teilen außer dem letzten ein `-` an, und das Frontend
+/// lässt typografische Apostrophe stehen; beides kommt in `stress_dict.tsv` nicht vor.
+/// Die Länge bleibt gleich, damit die Trefferposition weiter auf `token.raw` passt.
+fn lookup_key(clean: &[char]) -> String {
+    let end = clean.len() - usize::from(clean.last() == Some(&'-'));
+    clean[..end]
+        .iter()
+        .map(|ch| match ch {
+            '\u{2018}' | '\u{2019}' | '\u{02bc}' => '\'',
+            other => *other,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn parsed(data: &str) -> StressDictionary {
-        StressDictionary::parse(data.to_owned()).expect("gültiges Wörterbuch")
+        StressDictionary::parse_with(data.to_owned(), is_vowel).expect("gültiges Wörterbuch")
+    }
+
+    fn parsed_uk(data: &str) -> StressDictionary {
+        StressDictionary::parse_with(data.to_owned(), |ch| UK_VOWELS.contains(ch))
+            .expect("gültiges ukrainisches Wörterbuch")
+    }
+
+    #[test]
+    fn ukrainian_dictionary_inserts_stress_and_keeps_marks() {
+        let dictionary = parsed_uk("руку\t2\nсидіти\t4\n");
+        let text: Vec<char> = "Вона за руку, нос+ити.".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "Вона за р+уку, нос+ити.");
+        assert_eq!(dictionary.stress("сидіти"), Some(3));
+        assert!(
+            StressDictionary::parse_with("рука\t3\n".to_owned(), |ch| UK_VOWELS.contains(ch))
+                .is_err(),
+            "Position auf к muss abgelehnt werden"
+        );
+    }
+
+    #[test]
+    fn ukrainian_dictionary_handles_hyphen_parts_and_apostrophes() {
+        let dictionary = parsed_uk("пуху\t2\nпір'я\t2\n");
+        let text: Vec<char> = "пуху-пір’я та пірʼя".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "п+уху-п+ір’я та п+ірʼя");
     }
 
     #[test]
@@ -143,7 +227,7 @@ mod tests {
     fn rejects_unsorted_or_duplicate_words() {
         for data in ["тикали\t2\nстоле\t5\n", "столе\t5\nстоле\t5\n"] {
             assert!(
-                StressDictionary::parse(data.to_owned()).is_err(),
+                StressDictionary::parse_with(data.to_owned(), is_vowel).is_err(),
                 "{data:?}"
             );
         }
@@ -153,7 +237,7 @@ mod tests {
     fn rejects_malformed_positions() {
         for data in ["столе\n", "столе\t0\n", "столе\t6\n", "столе\t2\n"] {
             assert!(
-                StressDictionary::parse(data.to_owned()).is_err(),
+                StressDictionary::parse_with(data.to_owned(), is_vowel).is_err(),
                 "{data:?}"
             );
         }

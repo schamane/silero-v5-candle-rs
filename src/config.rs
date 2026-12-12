@@ -11,6 +11,44 @@ use crate::{Error, Result};
 /// Obergrenze der Positional-Encoding-Tabellen; gilt für alle v5-Pakete.
 pub(crate) const MAX_POSITIONS: usize = 5000;
 
+/// Modellfamilie eines Exports. v5 bleibt der Default für alle bestehenden Pakete.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Architecture {
+    #[default]
+    V5,
+    V4Ua,
+    MykytaV2,
+}
+
+impl Architecture {
+    /// Mel-Bänder des akustischen Ausgangs.
+    pub(crate) fn mel_bins(self) -> usize {
+        match self {
+            Self::V5 => 192,
+            Self::V4Ua | Self::MykytaV2 => 128,
+        }
+    }
+
+    /// Erwarteter Vocoder-Name in `config.json`.
+    fn vocoder(self) -> &'static str {
+        match self {
+            Self::V5 => "v5_conv_next_istft",
+            Self::V4Ua => "hifigan_pqmf",
+            Self::MykytaV2 => "hifigan_v2_48k",
+        }
+    }
+
+    /// Name für Fehlermeldungen und Tests.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::V5 => "v5",
+            Self::V4Ua => "v4_ua",
+            Self::MykytaV2 => "mykyta_v2",
+        }
+    }
+}
+
 /// Werte, die `scripts/export_silero.py` aus dem TorchScript-Paket liest.
 ///
 /// Die Lookup-Tabellen entstehen in [`Config::load`]; ein direktes `serde`-Parsen
@@ -25,6 +63,22 @@ pub(crate) struct Config {
     pub hop_length: usize,
     pub win_length: usize,
     pub max_positions: usize,
+    /// v4_ua: Quellalphabet (Kyrillisch plus ASCII-Steuerzeichen). Fehlt bei v5.
+    #[serde(default)]
+    pub source_symbols: Option<String>,
+    /// v4_ua: Abbildung Quellzeichen -> ASCII-Symbol. Fehlt bei v5.
+    #[serde(default)]
+    pub transliteration: HashMap<String, String>,
+    /// Modellfamilie; fehlt in allen v5-Paketen und bleibt dort `V5`.
+    #[serde(default)]
+    pub architecture: Architecture,
+    /// Vocoder-Ausgang; nur zur Validierung gegen [`Architecture::vocoder`].
+    #[serde(default)]
+    vocoder: Option<String>,
+    /// Mel-Bänder des akustischen Ausgangs; nur zur Validierung gegen
+    /// [`Architecture::mel_bins`]. Fehlt das Feld, gilt die Architektur.
+    #[serde(default)]
+    mel_bins: Option<usize>,
     /// Anzahl der Zeilen in den Speaker-Embeddings. Fehlt im Feld, wird sie aus
     /// der größten Sprecher-ID abgeleitet; `v5_cis_ext` hat eine Lücke in den IDs.
     #[serde(default)]
@@ -44,6 +98,12 @@ pub(crate) struct Config {
     /// Einzelzeichen-Schlüssel aus `symbol_to_id`, für `symbol_id` ohne Allokation.
     #[serde(skip)]
     char_ids: HashMap<char, u32>,
+    /// Quellzeichen, die das v4_ua-Frontend behält (`source_symbols[3:]`).
+    #[serde(skip)]
+    source_allowed: HashSet<char>,
+    /// Quellzeichen -> ASCII-Symbol; fehlende Einträge sind Identität.
+    #[serde(skip)]
+    source_map: HashMap<char, char>,
     /// `symbols[3:]` plus `^`, für `prepare_text_input`.
     #[serde(skip)]
     allowed: HashSet<char>,
@@ -144,16 +204,23 @@ impl Config {
         let (char_ids, symbol_count) = config.validate_symbols(path)?;
         let speaker_count = config.validate_speakers(path)?;
         config.stress = config.take_stress(path, &char_ids)?;
+        config.validate_architecture(path)?;
         config.validate_audio(path)?;
+        config.build_source_tables(path, &char_ids)?;
         config.char_ids = char_ids;
         // Die v5_cis-Symboltabelle beginnt mit `|!'`; ein blindes `skip(3)` würde
         // `!` und `'` verschlucken. `_`, `~` und `|` bleiben Steuerzeichen.
-        config.allowed = config
-            .symbols
-            .chars()
-            .filter(|ch| !matches!(ch, '_' | '~' | '|'))
-            .chain(['^'])
-            .collect();
+        // mykyta_v2 nutzt `_~` als erste zwei Symbole und kein `|`; `^` gehört
+        // dort nicht zum Alphabet.
+        config.allowed = match config.architecture {
+            Architecture::MykytaV2 => config.symbols.chars().skip(2).collect(),
+            Architecture::V5 | Architecture::V4Ua => config
+                .symbols
+                .chars()
+                .filter(|ch| !matches!(ch, '_' | '~' | '|'))
+                .chain(['^'])
+                .collect(),
+        };
         config.symbol_count = symbol_count;
         config.speaker_count = speaker_count;
         Ok(config)
@@ -237,6 +304,19 @@ impl Config {
 
     /// Verschiebt `bert`, `tokenizer` und `accentor` in eine gültige [`StressConfig`].
     fn take_stress(&mut self, path: &Path, char_ids: &HashMap<char, u32>) -> Result<StressConfig> {
+        // v4_ua und mykyta_v2 haben keinen Akzentor und kein BERT; ein solcher
+        // Block würde auf bereits vorbereitetem Text laufen.
+        if matches!(
+            self.architecture,
+            Architecture::V4Ua | Architecture::MykytaV2
+        ) && (self.bert.is_some() || self.tokenizer.is_some() || self.accentor.is_some())
+        {
+            return Err(Error::model_msg(format!(
+                "{}: {} unterstützt keinen Akzentor, BERT oder Tokenizer",
+                path.display(),
+                self.architecture.name()
+            )));
+        }
         let russian = match (self.bert.take(), self.tokenizer.take()) {
             (Some(bert), Some(tokenizer)) => Some((bert, tokenizer)),
             (None, None) => None,
@@ -283,6 +363,102 @@ impl Config {
         Ok(StressConfig::Uk(accentor))
     }
 
+    /// Prüft, dass die Mel-Breite und der Vocoder zur Modellfamilie passen.
+    fn validate_architecture(&self, path: &Path) -> Result<()> {
+        let expected_mel = self.architecture.mel_bins();
+        if let Some(mel_bins) = self.mel_bins
+            && mel_bins != expected_mel
+        {
+            return Err(Error::model_msg(format!(
+                "{}: mel_bins {mel_bins} statt {expected_mel} für {:?}",
+                path.display(),
+                self.architecture
+            )));
+        }
+        let expected_vocoder = self.architecture.vocoder();
+        if let Some(vocoder) = self.vocoder.as_deref()
+            && vocoder != expected_vocoder
+        {
+            return Err(Error::model_msg(format!(
+                "{}: Vocoder {vocoder:?} statt {expected_vocoder:?} für {:?}",
+                path.display(),
+                self.architecture
+            )));
+        }
+        Ok(())
+    }
+
+    /// Baut für `v4_ua` das Quellalphabet und die Zeichenabbildung.
+    ///
+    /// `source_symbols` beginnt wie bei v5 mit den drei Steuerzeichen `_~|`;
+    /// `source_symbols[3:]` ist das Alphabet des Textfrontends. Jedes Zeichen
+    /// daraus muss auf ein Symbol aus `symbol_to_id` abbilden.
+    fn build_source_tables(&mut self, path: &Path, char_ids: &HashMap<char, u32>) -> Result<()> {
+        if self.architecture != Architecture::V4Ua {
+            return Ok(());
+        }
+        let source = self.source_symbols.as_deref().ok_or_else(|| {
+            Error::model_msg(format!(
+                "{}: source_symbols fehlt für v4_ua",
+                path.display()
+            ))
+        })?;
+        if !source.starts_with("_~|") {
+            return Err(Error::model_msg(format!(
+                "{}: source_symbols muss mit \"_~|\" beginnen",
+                path.display()
+            )));
+        }
+        // R-TTS-34: ohne Transliteration bliebe reiner Text unmöglich.
+        if self.transliteration.is_empty() {
+            return Err(Error::model_msg(format!(
+                "{}: transliteration fehlt für v4_ua",
+                path.display()
+            )));
+        }
+        let allowed: HashSet<char> = source.chars().skip(3).collect();
+        let mut map = HashMap::with_capacity(self.transliteration.len());
+        for (key, value) in &self.transliteration {
+            let key = single_char(key).ok_or_else(|| {
+                Error::model_msg(format!(
+                    "{}: transliteration-Schlüssel {key:?} ist kein Einzelzeichen",
+                    path.display()
+                ))
+            })?;
+            let value = single_char(value).ok_or_else(|| {
+                Error::model_msg(format!(
+                    "{}: transliteration-Ziel {value:?} ist kein Einzelzeichen",
+                    path.display()
+                ))
+            })?;
+            if !allowed.contains(&key) {
+                return Err(Error::model_msg(format!(
+                    "{}: transliteration-Schlüssel {key:?} fehlt in source_symbols",
+                    path.display()
+                )));
+            }
+            if !char_ids.contains_key(&value) {
+                return Err(Error::model_msg(format!(
+                    "{}: transliteration-Ziel {value:?} fehlt im Symbolalphabet",
+                    path.display()
+                )));
+            }
+            map.insert(key, value);
+        }
+        for &ch in &allowed {
+            let mapped = map.get(&ch).copied().unwrap_or(ch);
+            if !char_ids.contains_key(&mapped) {
+                return Err(Error::model_msg(format!(
+                    "{}: Quellzeichen {ch:?} bildet nicht auf ein Symbol ab",
+                    path.display()
+                )));
+            }
+        }
+        self.source_allowed = allowed;
+        self.source_map = map;
+        Ok(())
+    }
+
     /// Prüft Abtastrate und Positions-Obergrenze gegen die feste Architektur.
     fn validate_audio(&self, path: &Path) -> Result<()> {
         if self.sample_rate != crate::SAMPLE_RATE {
@@ -318,11 +494,9 @@ impl Config {
         self.speaker_count
     }
 
-    /// `true`, wenn das Paket die Betonung selbst setzt: russischer Akzentor
-    /// (`v5_ru`) oder ukrainischer Akzentor (`v5_cis_base_nostress`, optional
-    /// auch `v5_cis_ext`).
-    pub(crate) fn has_accentor(&self) -> bool {
-        !matches!(self.stress, StressConfig::None)
+    /// Modellfamilie des Exports.
+    pub(crate) fn architecture(&self) -> Architecture {
+        self.architecture
     }
 
     /// `true`, wenn der Akzentor auf die Sprache der Stimme passt. Die Sprache
@@ -335,17 +509,23 @@ impl Config {
         }
     }
 
-    /// `true`, wenn diese Stimme beim Laden die Betonung selbst setzt.
-    pub(crate) fn has_accentor_for(&self, voice: &str) -> bool {
-        matches!(self.stress, StressConfig::Ru { .. }) || self.accentor_matches(voice)
-    }
-
-    /// IDs für `|text~`, wie `preprocess_tacotron`.
+    /// IDs für `|text~` (v5/v4) oder `text.~` (mykyta_v2).
     ///
     /// # Errors
     ///
     /// Gibt einen Fehler zurück, wenn ein Zeichen kein Symbol aus `config.json` ist.
     pub(crate) fn sequence(&self, text: &[char]) -> Result<Vec<u32>> {
+        if self.architecture == Architecture::MykytaV2 {
+            let mut ids = Vec::with_capacity(text.len() + 2);
+            for ch in text {
+                ids.push(self.symbol_id(*ch)?);
+            }
+            if !matches!(text.last().copied(), Some('.' | '!' | '?')) {
+                ids.push(self.symbol_id('.')?);
+            }
+            ids.push(self.symbol_id('~')?);
+            return Ok(ids);
+        }
         let mut ids = Vec::with_capacity(text.len() + 2);
         ids.push(self.symbol_id('|')?);
         for ch in text {
@@ -378,6 +558,25 @@ impl Config {
     /// Zeichen, die `prepare_text_input` behält: `symbols[3:]` plus `^`.
     pub(crate) fn allowed_chars(&self) -> &HashSet<char> {
         &self.allowed
+    }
+
+    /// Quellzeichen des v4_ua-Frontends: `source_symbols[3:]`.
+    pub(crate) fn source_allowed_chars(&self) -> &HashSet<char> {
+        &self.source_allowed
+    }
+
+    /// Bildet ein v4_ua-Quellzeichen auf sein ASCII-Symbol ab; ohne Eintrag bleibt es gleich.
+    pub(crate) fn transliterate(&self, ch: char) -> char {
+        self.source_map.get(&ch).copied().unwrap_or(ch)
+    }
+}
+
+/// Liefert das Zeichen, wenn `text` aus genau einem Codepoint besteht.
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => Some(ch),
+        _ => None,
     }
 }
 
@@ -468,6 +667,128 @@ mod tests {
             }
         }))
         .expect("Minimalkonfiguration")
+    }
+
+    /// Vollständige v4_ua-Konfiguration als JSON, inklusive Transliteration.
+    fn v4_json() -> serde_json::Value {
+        serde_json::json!({
+            "symbols": "аб+",
+            "symbol_to_id": {"а": 0, "б": 1, "+": 2},
+            "speakers": {"mykyta": 0},
+            "sample_rate": 48_000,
+            "n_fft": 16,
+            "hop_length": 4,
+            "win_length": 16,
+            "max_positions": 5000,
+            "architecture": "v4_ua",
+            "vocoder": "hifigan_pqmf",
+            "mel_bins": 128,
+            "source_symbols": "_~|аб",
+            "transliteration": {"а": "а", "б": "б"}
+        })
+    }
+
+    /// Wie [`v4_json`], aber ohne Transliteration für die Direkttests von
+    /// [`Config::build_source_tables`].
+    fn v4_config() -> Config {
+        let mut value = v4_json();
+        value
+            .as_object_mut()
+            .expect("v4_json liefert ein Objekt")
+            .remove("transliteration");
+        serde_json::from_value(value).expect("Minimal-v4-Konfiguration")
+    }
+
+    fn v4_from_json(value: &serde_json::Value) -> Result<Config> {
+        Config::from_json(&value.to_string(), "config.json")
+    }
+
+    #[test]
+    fn v4_ua_rejects_empty_transliteration() {
+        let mut config = v4_config();
+        let mut char_ids = HashMap::new();
+        char_ids.insert('а', 0);
+        char_ids.insert('б', 1);
+        char_ids.insert('+', 2);
+        let error = config
+            .build_source_tables(Path::new("config.json"), &char_ids)
+            .expect_err("v4_ua ohne Transliteration muss scheitern")
+            .to_string();
+        assert!(
+            error.contains("transliteration fehlt für v4_ua"),
+            "Fehler: {error}"
+        );
+    }
+
+    #[test]
+    fn v4_ua_from_json_rejects_missing_transliteration() {
+        let mut value = v4_json();
+        value
+            .as_object_mut()
+            .expect("v4_json liefert ein Objekt")
+            .remove("transliteration");
+        let error = v4_from_json(&value)
+            .expect_err("v4_ua ohne Transliteration muss scheitern")
+            .to_string();
+        assert!(
+            error.contains("transliteration fehlt für v4_ua"),
+            "Fehler: {error}"
+        );
+    }
+
+    #[test]
+    fn v4_ua_from_json_rejects_empty_transliteration() {
+        let mut value = v4_json();
+        value["transliteration"] = serde_json::json!({});
+        let error = v4_from_json(&value)
+            .expect_err("v4_ua mit leerer Transliteration muss scheitern")
+            .to_string();
+        assert!(
+            error.contains("transliteration fehlt für v4_ua"),
+            "Fehler: {error}"
+        );
+    }
+
+    #[test]
+    fn v4_ua_from_json_rejects_source_symbols_without_prefix() {
+        let mut value = v4_json();
+        value["source_symbols"] = serde_json::json!("аб");
+        let error = v4_from_json(&value)
+            .expect_err("source_symbols ohne \"_~|\"-Präfix muss scheitern")
+            .to_string();
+        assert!(error.contains("source_symbols"), "Fehler: {error}");
+        assert!(error.contains("_~|"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn v4_ua_from_json_rejects_wrong_mel_bins() {
+        let mut value = v4_json();
+        value["mel_bins"] = serde_json::json!(192);
+        let error = v4_from_json(&value)
+            .expect_err("mel_bins außerhalb der Architektur muss scheitern")
+            .to_string();
+        assert!(error.contains("mel_bins 192 statt 128"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn v4_ua_from_json_rejects_wrong_vocoder() {
+        let mut value = v4_json();
+        value["vocoder"] = serde_json::json!("hifigan_v2_48k");
+        let error = v4_from_json(&value)
+            .expect_err("Vocoder außerhalb der Architektur muss scheitern")
+            .to_string();
+        assert!(error.contains("statt \"hifigan_pqmf\""), "Fehler: {error}");
+    }
+
+    #[test]
+    fn v4_ua_rejects_accentor_blocks() {
+        let mut config = v4_config();
+        config.accentor = Some(AccentorConfig { lang: "ukr".into() });
+        let error = config
+            .take_stress(Path::new("config.json"), &HashMap::new())
+            .expect_err("v4_ua mit Akzentor muss scheitern")
+            .to_string();
+        assert!(error.contains("v4_ua"), "Fehler: {error}");
     }
 
     #[test]

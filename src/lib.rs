@@ -1,5 +1,6 @@
-//! Silero v5 nativ in Rust: russischer und ukrainischer Akzentor, Homograph-Löser,
-//! FastPitch-Netze und ISTFT-Vocoder in `candle`.
+//! Silero nativ in Rust: v5 mit russischem und ukrainischem Akzentor,
+//! Homograph-Löser, FastPitch-Netzen und ISTFT-Vocoder, dazu das dedizierte
+//! ukrainische `v4_ua`-Paket mit HiFi-GAN/PQMF in `candle`.
 //!
 //! Lizenz: CC BY-NC-SA 4.0 (siehe `LICENSE`); portierte Bestandteile und deren
 //! Upstream-Lizenzen stehen in `NOTICE`.
@@ -27,14 +28,18 @@ use candle_nn::VarBuilder;
 use acoustic::forward::Acoustic;
 #[cfg(not(feature = "test-util"))]
 use acoustic::forward::AcousticOutput;
-use config::{Config, StressConfig};
+use acoustic::tacotron2::Tacotron2;
+use config::{Architecture, Config, StressConfig};
 use error::stage;
 use text::accentor::{AccentOptions, Accentor};
 use text::homosolver::HomoSolver;
 #[cfg(not(feature = "test-util"))]
 use text::normalize::PreparedText;
 use text::normalize::prepare_text_input;
+use text::stress_dict::StressDictionary;
 use vocoder::convnext::Backbone;
+use vocoder::hifigan::HifiGan;
+use vocoder::hifigan_v2::HifiGanV2;
 use vocoder::istft::{Head, Spectrum, SpectrumData};
 
 pub use error::{Error, Result};
@@ -104,7 +109,9 @@ fn metal_probe(device: &Device) -> candle_core::Result<()> {
 /// nahe beieinander. Mit `SILERO_DEVICE=cpu` lässt sich Metal abschalten.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeviceChoice {
-    /// [`default_device`]: Metal, wenn nutzbar, sonst CPU.
+    /// [`default_device`]: Metal, wenn nutzbar, sonst CPU. Bei `mykyta_v2`
+    /// bleibt `Auto` auf der CPU, weil der autoregressive Decoder dort
+    /// schneller ist; `Metal` erzwingt Metal.
     #[default]
     Auto,
     /// Immer die CPU.
@@ -187,6 +194,98 @@ enum StressModel {
     },
     /// `v5_cis_base_nostress`: ein Akzentor ohne Homograph-Löser.
     Uk(UkrainianAccentor),
+    /// `v4_ua`: optionales ukrainisches Stresswörterbuch, keine n-Gramm-Gewichte.
+    V4Dictionary(StressDictionary),
+}
+
+/// v5-Vocoder: ConvNeXt-Backbone, Spektrum-Kopf und ISTFT.
+struct V5Vocoder {
+    backbone: Backbone,
+    head: Head,
+}
+
+impl V5Vocoder {
+    fn features(&self, mel: &Tensor) -> Result<Tensor> {
+        self.backbone.forward(mel).map_err(stage("vocoder"))
+    }
+
+    fn spectrum(&self, features: &Tensor) -> Result<Spectrum> {
+        self.head.forward(features).map_err(stage("vocoder-head"))
+    }
+
+    fn readback(&self, spectrum: &Spectrum) -> Result<SpectrumData> {
+        self.head.readback(spectrum).map_err(stage("istft"))
+    }
+
+    fn overlap_add(&self, data: &SpectrumData) -> Result<Vec<f32>> {
+        self.head.overlap_add(data).map_err(stage("istft"))
+    }
+
+    /// Geräte-Stufen bis zum Readback. Gibt `features` vor dem Readback frei,
+    /// damit parallele Chunks nicht beide Tensoren gleichzeitig halten.
+    fn analyze(&self, mel: &Tensor) -> Result<SpectrumData> {
+        let features = self.features(mel)?;
+        let spectrum = self.spectrum(&features)?;
+        drop(features);
+        self.readback(&spectrum)
+    }
+}
+
+/// Akustik eines Pakets: FastPitch für v5/v4_ua, Tacotron2 für mykyta_v2.
+enum AcousticModel {
+    FastPitch(Acoustic),
+    Tacotron2(Tacotron2),
+}
+
+/// Vocoder eines Pakets. v5 erzeugt ein Spektrum und macht die ISTFT in Rust;
+/// v4_ua und mykyta_v2 erzeugen die 48-kHz-Wellenform direkt im HiFi-GAN/PQMF.
+enum VocoderModel {
+    V5(V5Vocoder),
+    V4(HifiGan),
+    MykytaV2(HifiGanV2),
+}
+
+/// Quelle des ISTFT-Fensters: Dateiverzeichnis oder Speicherpuffer.
+enum WindowSource<'a> {
+    File(&'a Path),
+    Bytes(&'a [u8]),
+}
+
+impl WindowSource<'_> {
+    fn load(&self, win_length: usize) -> Result<Vec<f32>> {
+        match self {
+            Self::File(dir) => load_window(dir, win_length),
+            Self::Bytes(bytes) => load_window_bytes(bytes, win_length),
+        }
+    }
+}
+
+impl VocoderModel {
+    /// Lädt den Vocoder passend zur Architektur; `window` wird nur für v5 gelesen.
+    fn load(vb: &VarBuilder, config: &Config, window: WindowSource<'_>) -> Result<Self> {
+        match config.architecture() {
+            Architecture::V5 => {
+                let backbone = Backbone::load(vb.pp("vocoder.backbone"))
+                    .map_err(|e| Error::model("vocoder", e))?;
+                let window = window.load(config.win_length)?;
+                let head = Head::load(
+                    vb.pp("vocoder.head"),
+                    window,
+                    config.n_fft,
+                    config.hop_length,
+                    config.win_length,
+                )
+                .map_err(|e| Error::model("vocoder.head", e))?;
+                Ok(Self::V5(V5Vocoder { backbone, head }))
+            }
+            Architecture::V4Ua => Ok(Self::V4(
+                HifiGan::load(vb.pp("vocoder")).map_err(|e| Error::model("vocoder", e))?,
+            )),
+            Architecture::MykytaV2 => Ok(Self::MykytaV2(
+                HifiGanV2::load(vb.pp("vocoder")).map_err(|e| Error::model("vocoder", e))?,
+            )),
+        }
+    }
 }
 
 /// Aufgelöste Stimme: Sprecher-ID und ob der Akzentor des Pakets für sie gilt.
@@ -213,23 +312,36 @@ struct Accented<'s> {
 /// 550 MB RSS, deshalb bleibt der Wert bewusst moderat.
 pub const MAX_PARALLEL_CHUNKS: usize = 8;
 
+/// Parallele Chunks für die HiFi-GAN-Pfade (v4_ua, mykyta_v2). Die
+/// ResBlock-Convs mit Kernel 11 brauchen über `im2col` viel Scratch; auf einem
+/// M1 (16 GiB) maß der v4-Corpus-Peak 1,73 GiB mit 8 Chunks und 0,84 GiB mit 2;
+/// der 4-Thread-Default maß 1,17–1,20 GiB (Median 1,19, `v4.rss`). Vier Chunks
+/// waren so schnell wie acht, zwei rund 30 %
+/// langsamer. mykyta_v2 nutzt denselben Pool, bis eigene Messungen vorliegen.
+const V4_PARALLEL_CHUNKS: usize = 4;
+
 /// Eigener Pool statt des globalen: Er begrenzt, wie viele Chunks gleichzeitig ihre
 /// Zwischentensoren halten (grob 25 MB je Chunk bei T=1767), und candles eigenes rayon
 /// in den Chunks läuft verschachtelt im selben Pool, ohne Deadlock. Wartet ein Thread in
 /// einem inneren `join`, kann er einen weiteren Chunk stehlen; die Grenze gilt also
 /// näherungsweise. `None`, wenn der Pool nicht startet: dann läuft alles sequentiell.
-fn chunk_pool() -> Option<&'static ThreadPool> {
-    static POOL: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
+fn chunk_pool(architecture: Architecture) -> Option<&'static ThreadPool> {
+    fn build(max_parallel: usize) -> Option<ThreadPool> {
         let threads = std::thread::available_parallelism()
             .map_or(1, std::num::NonZeroUsize::get)
-            .min(MAX_PARALLEL_CHUNKS);
+            .min(max_parallel);
         ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|index| format!("silero-chunk-{index}"))
             .build()
             .ok()
-    });
-    POOL.as_ref()
+    }
+    static V5: LazyLock<Option<ThreadPool>> = LazyLock::new(|| build(MAX_PARALLEL_CHUNKS));
+    static V4: LazyLock<Option<ThreadPool>> = LazyLock::new(|| build(V4_PARALLEL_CHUNKS));
+    match architecture {
+        Architecture::V5 => V5.as_ref(),
+        Architecture::V4Ua | Architecture::MykytaV2 => V4.as_ref(),
+    }
 }
 
 /// Lädt das ISTFT-Fenster aus `istft_window.safetensors` und prüft die Länge gegen
@@ -266,7 +378,8 @@ fn window_from_tensors(mut window: HashMap<String, Tensor>, win_length: usize) -
     Ok(window)
 }
 
-/// Das Silero-v5-Modell: Akustik, Vocoder und gegebenenfalls Betonungsmodell eines Pakets.
+/// Das Silero-Modell: Akustik, Vocoder und gegebenenfalls Betonungsmodell eines
+/// v5- oder v4_ua-Pakets.
 ///
 /// # Fehler auf Metal
 ///
@@ -284,11 +397,10 @@ pub struct Silero {
     config: Config,
     /// Sprecher-Namen, sortiert; `voices` und `has_voice` brauchen so keine Kopie.
     voices: Vec<String>,
-    acoustic: Acoustic,
+    acoustic: AcousticModel,
     /// `None` bei `v5_cis_ext`: der Aufrufer setzt die Betonung mit `+`.
     stress: Option<StressModel>,
-    backbone: Backbone,
-    head: Head,
+    vocoder: VocoderModel,
     device: Device,
 }
 
@@ -301,6 +413,33 @@ impl fmt::Debug for Silero {
     }
 }
 
+/// Erkennt `mykyta_v2` an der `config.json`; ein ungültiges Paket bleibt beim
+/// gewählten Gerät, damit `load_impl` den eigentlichen Fehler meldet.
+fn is_mykyta_v2(dir: &Path) -> bool {
+    Config::load(&dir.join("config.json"))
+        .is_ok_and(|config| config.architecture() == Architecture::MykytaV2)
+}
+
+/// Baut das Modell aus den geladenen Teilen und sortiert die Sprecherliste.
+fn assemble(
+    config: Config,
+    acoustic: AcousticModel,
+    stress: Option<StressModel>,
+    vocoder: VocoderModel,
+    device: &Device,
+) -> Silero {
+    let mut voices: Vec<String> = config.speakers.keys().cloned().collect();
+    voices.sort_unstable();
+    Silero {
+        config,
+        voices,
+        acoustic,
+        stress,
+        vocoder,
+        device: device.clone(),
+    }
+}
+
 impl Silero {
     /// Lädt Konfiguration, Gewichte und Wörterbücher aus `dir` auf das schnellste
     /// verfügbare Gerät: Metal, wenn der Probelauf gelingt, sonst CPU. Die
@@ -309,8 +448,11 @@ impl Silero {
     ///
     /// Auf einem Basis-M1 ist Metal bei einem einzelnen Chunk schneller (gemessen
     /// etwa 1,2-1,6x); bei mehrchunkigem Text liegen CPU und Metal nahe beieinander
-    /// (`SILERO_DEVICE=cpu` schaltet Metal ab). Welches Gerät gewählt wurde, sagt
-    /// [`Silero::device`].
+    /// (`SILERO_DEVICE=cpu` schaltet Metal ab). `mykyta_v2` bleibt bei der
+    /// automatischen Wahl auf der CPU: Der autoregressive Decoder ist dort
+    /// schneller (gemessen 0,40 s vs. 3,49 s für 1,88 s Audio); ein explizites
+    /// `SILERO_DEVICE=metal` lädt trotzdem Metal. Welches Gerät gewählt wurde,
+    /// sagt [`Silero::device`].
     ///
     /// Mitten im Lauf scheiternde Metal-Aufrufe erscheinen als [`Error::Pipeline`],
     /// ohne Rückfall auf die CPU; siehe die Hinweise bei [`Silero`].
@@ -337,7 +479,17 @@ impl Silero {
     /// Wie [`Silero::load`]; [`DeviceChoice::Metal`] gibt [`Error::Input`] zurück,
     /// wenn Metal nicht verfügbar ist.
     pub fn load_with_choice(dir: &Path, choice: DeviceChoice) -> Result<Self> {
-        Self::load_impl(dir, &choice.resolve()?, true)
+        let device = choice.resolve()?;
+        // mykyta_v2 ist autoregressiv: Der Gate-Readback pro Frame macht Metal
+        // langsamer als die CPU (gemessen 3,49 s vs. 0,40 s für 1,88 s Audio).
+        // Nur die automatische Wahl weicht deshalb auf die CPU aus; ein
+        // explizites `metal` bleibt erhalten.
+        let device = if choice == DeviceChoice::Auto && is_mykyta_v2(dir) {
+            Device::Cpu
+        } else {
+            device
+        };
+        Self::load_impl(dir, &device, true)
     }
 
     /// Lädt das Modell auf ein explizit gewähltes Gerät, etwa `&Device::Cpu` für einen
@@ -353,16 +505,16 @@ impl Silero {
     }
 
     /// Lädt ein `v5_cis_base_nostress`-Export aus Speicherpuffern: `config.json`,
-    /// `acoustic.safetensors`, `istft_window.safetensors`, `accentor.safetensors` und
-    /// `ngrams.txt`. Für WASM, wo es kein Dateisystem gibt.
+    /// `acoustic.safetensors`, `istft_window.safetensors`, `accentor.safetensors`
+    /// und `ngrams.txt`. Für WASM, wo es kein Dateisystem gibt.
     ///
     /// `acoustic` wird als `Vec<u8>` übernommen, damit der Aufrufer den Puffer nicht
     /// noch einmal kopieren muss. `istft_window` und `accentor` werden nur gelesen.
     ///
     /// # Errors
     ///
-    /// Gibt [`Error::Model`] zurück, wenn eine Datei fehlt, ungültig ist, nicht zu
-    /// `v5_cis_base_nostress` gehört oder der ukrainische Akzentor fehlt.
+    /// Gibt [`Error::Model`] zurück, wenn eine Datei fehlt, ungültig ist, das Paket
+    /// nicht `v5_cis_base_nostress` ist oder der ukrainische Akzentor fehlt.
     pub fn load_uk_from_parts(
         config_json: &str,
         acoustic: Vec<u8>,
@@ -395,26 +547,18 @@ impl Silero {
         device: &Device,
     ) -> Result<Self> {
         let config = Config::from_json(config_json, "config.json")?;
+        if config.architecture() != Architecture::V5 {
+            return Err(Error::model_msg(
+                "load_uk_from_parts expects v5_cis_base_nostress; \
+                 use load_v4_ua_from_parts for v4_ua",
+            ));
+        }
         let vb = VarBuilder::from_buffered_safetensors(acoustic, DType::F32, device)
             .map_err(|e| Error::model("acoustic.safetensors", e))?;
-        let acoustic_model = Acoustic::load(
-            vb.clone(),
-            device,
-            config.symbol_count(),
-            config.speaker_count(),
-        )
-        .map_err(|e| Error::model("acoustic", e))?;
-        let backbone =
-            Backbone::load(vb.pp("vocoder.backbone")).map_err(|e| Error::model("vocoder", e))?;
-        let window = load_window_bytes(istft_window, config.win_length)?;
-        let head = Head::load(
-            vb.pp("vocoder.head"),
-            window,
-            config.n_fft,
-            config.hop_length,
-            config.win_length,
-        )
-        .map_err(|e| Error::model("vocoder.head", e))?;
+        let acoustic = AcousticModel::FastPitch(
+            Acoustic::load(vb.clone(), device, &config).map_err(|e| Error::model("acoustic", e))?,
+        );
+        let vocoder = VocoderModel::load(&vb, &config, WindowSource::Bytes(istft_window))?;
         let stress = match config.stress() {
             StressConfig::Uk(_) => Some(StressModel::Uk(UkrainianAccentor::from_parts(
                 accentor, ngrams,
@@ -425,17 +569,46 @@ impl Silero {
                 ));
             }
         };
-        let mut voices: Vec<String> = config.speakers.keys().cloned().collect();
-        voices.sort_unstable();
-        Ok(Self {
-            config,
-            voices,
-            acoustic: acoustic_model,
-            stress,
-            backbone,
-            head,
-            device: device.clone(),
-        })
+        Ok(assemble(config, acoustic, stress, vocoder, device))
+    }
+
+    /// Lädt ein `v4_ua`-Export aus `config.json` und `acoustic.safetensors`.
+    /// Für WASM, wo es kein Dateisystem gibt.
+    ///
+    /// Optionales `stress_dict.tsv` wird hier nicht gelesen; der Aufrufer markiert
+    /// die Betonung mit `+`.
+    ///
+    /// # Errors
+    ///
+    /// Gibt [`Error::Model`] zurück, wenn die Konfiguration ungültig ist oder das
+    /// Paket nicht `v4_ua` ist.
+    pub fn load_v4_ua_from_parts(config_json: &str, acoustic: Vec<u8>) -> Result<Self> {
+        Self::load_v4_ua_from_parts_with_device(config_json, acoustic, &Device::Cpu)
+    }
+
+    /// Wie [`Silero::load_v4_ua_from_parts`], aber mit explizitem Gerät.
+    ///
+    /// # Errors
+    ///
+    /// Wie [`Silero::load_v4_ua_from_parts`].
+    pub fn load_v4_ua_from_parts_with_device(
+        config_json: &str,
+        acoustic: Vec<u8>,
+        device: &Device,
+    ) -> Result<Self> {
+        let config = Config::from_json(config_json, "config.json")?;
+        if config.architecture() != Architecture::V4Ua {
+            return Err(Error::model_msg(
+                "load_v4_ua_from_parts expects a v4_ua package",
+            ));
+        }
+        let vb = VarBuilder::from_buffered_safetensors(acoustic, DType::F32, device)
+            .map_err(|e| Error::model("acoustic.safetensors", e))?;
+        let acoustic = AcousticModel::FastPitch(
+            Acoustic::load(vb.clone(), device, &config).map_err(|e| Error::model("acoustic", e))?,
+        );
+        let vocoder = VocoderModel::load(&vb, &config, WindowSource::Bytes(&[]))?;
+        Ok(assemble(config, acoustic, None, vocoder, device))
     }
 
     /// Wie [`Silero::load`], aber ohne `stress_dict.tsv`. Nur für die Golden-Tests:
@@ -461,24 +634,17 @@ impl Silero {
             VarBuilder::from_mmaped_safetensors(std::slice::from_ref(&weights), DType::F32, device)
                 .map_err(|e| Error::model(weights.display().to_string(), e))?
         };
-        let acoustic = Acoustic::load(
-            vb.clone(),
-            device,
-            config.symbol_count(),
-            config.speaker_count(),
-        )
-        .map_err(|e| Error::model("acoustic", e))?;
-        let backbone =
-            Backbone::load(vb.pp("vocoder.backbone")).map_err(|e| Error::model("vocoder", e))?;
-        let window = load_window(dir, config.win_length)?;
-        let head = Head::load(
-            vb.pp("vocoder.head"),
-            window,
-            config.n_fft,
-            config.hop_length,
-            config.win_length,
-        )
-        .map_err(|e| Error::model("vocoder.head", e))?;
+        let acoustic = match config.architecture() {
+            Architecture::MykytaV2 => AcousticModel::Tacotron2(
+                Tacotron2::load(vb.pp("tacotron"), device, config.symbol_count())
+                    .map_err(|e| Error::model("acoustic", e))?,
+            ),
+            Architecture::V5 | Architecture::V4Ua => AcousticModel::FastPitch(
+                Acoustic::load(vb.clone(), device, &config)
+                    .map_err(|e| Error::model("acoustic", e))?,
+            ),
+        };
+        let vocoder = VocoderModel::load(&vb, &config, WindowSource::File(dir))?;
         let stress = match config.stress() {
             StressConfig::Ru { bert, tokenizer } => Some(StressModel::Ru {
                 accentor: Accentor::load(dir, with_dictionary)?,
@@ -488,19 +654,14 @@ impl Silero {
                 homosolver: HomoSolver::load(dir, &Device::Cpu, bert, tokenizer)?,
             }),
             StressConfig::Uk(_) => Some(StressModel::Uk(UkrainianAccentor::load(dir)?)),
-            StressConfig::None => None,
+            StressConfig::None => match config.architecture() {
+                Architecture::V4Ua if with_dictionary => {
+                    StressDictionary::load_uk(dir)?.map(StressModel::V4Dictionary)
+                }
+                Architecture::V4Ua | Architecture::V5 | Architecture::MykytaV2 => None,
+            },
         };
-        let mut voices: Vec<String> = config.speakers.keys().cloned().collect();
-        voices.sort_unstable();
-        Ok(Self {
-            config,
-            voices,
-            acoustic,
-            stress,
-            backbone,
-            head,
-            device: device.clone(),
-        })
+        Ok(assemble(config, acoustic, stress, vocoder, device))
     }
 
     #[must_use]
@@ -509,21 +670,32 @@ impl Silero {
     }
 
     fn prepare_text(&self, text: &str) -> PreparedText {
-        prepare_text_input(&self.config, text)
+        if let Some(StressModel::V4Dictionary(dictionary)) = &self.stress {
+            let source: Vec<char> = text.chars().collect();
+            let accented: String = dictionary.accent_uk(&source).into_iter().collect();
+            prepare_text_input(&self.config, &accented)
+        } else {
+            prepare_text_input(&self.config, text)
+        }
     }
 
     /// `true`, wenn das Modell Stress selbst setzt (`v5_ru`, `v5_cis_base_nostress`,
-    /// optional `v5_cis_ext`).
+    /// optional `v5_cis_ext`) oder ein v4_ua-Stresswörterbuch geladen ist.
     #[must_use]
     pub fn has_accentor(&self) -> bool {
-        self.config.has_accentor()
+        self.stress.is_some()
     }
 
     /// `true`, wenn der Akzentor für die Sprache dieser Stimme gilt. Ein
-    /// ukrainischer Akzentor im CIS-Paket betrifft nur `ukr_*`-Stimmen.
+    /// ukrainischer Akzentor im CIS-Paket betrifft nur `ukr_*`-Stimmen; ein
+    /// v4_ua-Stresswörterbuch gilt für alle Stimmen des Pakets.
     #[must_use]
     pub fn has_accentor_for(&self, voice: &str) -> bool {
-        self.config.has_accentor_for(voice)
+        match &self.stress {
+            Some(StressModel::Ru { .. } | StressModel::V4Dictionary(_)) => true,
+            Some(StressModel::Uk(_)) => self.config.accentor_matches(voice),
+            None => false,
+        }
     }
 
     /// Alle Sprecher-Namen aus `config.json`, sortiert.
@@ -545,7 +717,8 @@ impl Silero {
     /// entscheidet nur, ob ein paketgebundener ukrainischer Akzentor läuft.
     ///
     /// Die Ausgabe setzt `+` vor den betonten Vokal (`он+а`, `он+и`) und ersetzt `е`
-    /// durch `ё`, wo das Modell es setzt.
+    /// durch `ё`, wo das Modell es setzt. Bei `v4_ua` läuft das optionale ukrainische
+    /// Wörterbuch vor der Transliteration; die Ausgabe ist bereits ASCII.
     ///
     /// Für längeren Text zuerst mit [`split_chunks`] teilen; die Betonung ist wie bei
     /// [`Silero::synthesize_text`] chunkweise.
@@ -622,7 +795,11 @@ impl Silero {
             return Err(Error::Input("text is empty".into()));
         }
         let parallel = chunks.len() > 1;
-        let pool = if parallel { chunk_pool() } else { None };
+        let pool = if parallel {
+            chunk_pool(self.config.architecture())
+        } else {
+            None
+        };
         let parts: Vec<Vec<f32>> = match pool {
             Some(pool) => pool.install(|| {
                 chunks
@@ -676,31 +853,77 @@ impl Silero {
             Some(StressModel::Uk(accentor)) if voice.accent => {
                 Cow::Owned(accentor.accent(sentence, StressOptions::default()))
             }
-            Some(StressModel::Uk(_)) | None => Cow::Borrowed(sentence),
+            Some(StressModel::Uk(_)) | Some(StressModel::V4Dictionary(_)) | None => {
+                Cow::Borrowed(sentence)
+            }
         };
         Ok(Accented { homo, accented })
     }
 
+    fn fast_pitch(&self) -> Result<&Acoustic> {
+        match &self.acoustic {
+            AcousticModel::FastPitch(acoustic) => Ok(acoustic),
+            AcousticModel::Tacotron2(_) => Err(Error::Input(
+                "this stage is only available for FastPitch packages".into(),
+            )),
+        }
+    }
+
     fn acoustic_stage(&self, ids: &[u32], voice: Voice) -> Result<AcousticOutput> {
-        self.acoustic
+        self.fast_pitch()?
             .forward(ids, voice.id)
             .map_err(stage("akustik"))
     }
 
-    fn features_stage(&self, mel: &Tensor) -> Result<Tensor> {
-        self.backbone.forward(mel).map_err(stage("vocoder"))
+    /// v4_ua: Akustik und HiFi-GAN komplett unter der Metal-Sperre.
+    fn run_v4(&self, vocoder: &HifiGan, ids: &[u32], voice: Voice) -> Result<Vec<f32>> {
+        let _metal = metal_guard(&self.device);
+        let output = self.acoustic_stage(ids, voice)?;
+        vocoder
+            .forward(&output.mel)
+            .map_err(stage("vocoder"))?
+            .squeeze(0)
+            .map_err(stage("vocoder"))?
+            .to_vec1::<f32>()
+            .map_err(stage("vocoder"))
     }
 
-    fn spectrum_stage(&self, features: &Tensor) -> Result<Spectrum> {
-        self.head.forward(features).map_err(stage("vocoder-head"))
+    /// v5: Geräte-Stufen bis zum Readback unter der Sperre, ISTFT danach ohne.
+    fn run_v5(&self, vocoder: &V5Vocoder, ids: &[u32], voice: Voice) -> Result<Vec<f32>> {
+        let data = {
+            let _metal = metal_guard(&self.device);
+            let output = self.acoustic_stage(ids, voice)?;
+            vocoder.analyze(&output.mel)?
+        };
+        vocoder.overlap_add(&data)
     }
 
-    fn readback_stage(&self, spectrum: &Spectrum) -> Result<SpectrumData> {
-        self.head.readback(spectrum).map_err(stage("istft"))
-    }
-
-    fn overlap_add_stage(&self, data: &SpectrumData) -> Result<Vec<f32>> {
-        self.head.overlap_add(data).map_err(stage("istft"))
+    /// mykyta_v2: Tacotron2 und der 48-kHz-Vocoder unter der Metal-Sperre.
+    fn run_mykyta_v2(&self, vocoder: &HifiGanV2, ids: &[u32]) -> Result<Vec<f32>> {
+        let (audio, mel_lengths) = {
+            let _metal = metal_guard(&self.device);
+            let output = match &self.acoustic {
+                AcousticModel::Tacotron2(model) => model.forward(ids).map_err(stage("akustik"))?,
+                AcousticModel::FastPitch(_) => {
+                    return Err(Error::Input(
+                        "mykyta_v2 vocoder requires the Tacotron2 acoustic model".into(),
+                    ));
+                }
+            };
+            let audio = vocoder
+                .forward(&output.mel)
+                .map_err(stage("vocoder"))?
+                .squeeze(0)
+                .map_err(stage("vocoder"))?
+                .to_vec1::<f32>()
+                .map_err(stage("vocoder"))?;
+            (audio, output.mel_lengths)
+        };
+        // Ein Mel-Frame entspricht 600 Samples bei 48 kHz; das Paket trimmt die
+        // Ausgabe auf `mel_lengths * 600`.
+        let mut audio = audio;
+        audio.truncate((mel_lengths * 600).min(audio.len()));
+        Ok(audio)
     }
 
     /// Die schlanke Produktionspipeline: gibt jede Zwischengröße frei, sobald die nächste
@@ -714,19 +937,11 @@ impl Silero {
             self.config.sequence(&accented.accented)?
         };
         drop(prepared);
-        // Die Sperre deckt alle Geräte-Stufen bis zum Readback ab; die ISTFT danach
-        // läuft ohne Sperre und überlappt mit dem nächsten Chunk.
-        let data = {
-            let _metal = metal_guard(&self.device);
-            let features = {
-                let output = self.acoustic_stage(&ids, voice)?;
-                self.features_stage(&output.mel)?
-            };
-            let spectrum = self.spectrum_stage(&features)?;
-            drop(features);
-            self.readback_stage(&spectrum)?
-        };
-        self.overlap_add_stage(&data)
+        match &self.vocoder {
+            VocoderModel::V4(vocoder) => self.run_v4(vocoder, &ids, voice),
+            VocoderModel::V5(vocoder) => self.run_v5(vocoder, &ids, voice),
+            VocoderModel::MykytaV2(vocoder) => self.run_mykyta_v2(vocoder, &ids),
+        }
     }
 
     #[must_use]
@@ -751,6 +966,11 @@ impl Silero {
     ///
     /// Gibt dieselben Fehler wie [`Silero::synthesize`] zurück.
     pub fn debug_stages(&self, text: &str, voice: &str) -> Result<Stages> {
+        let VocoderModel::V5(vocoder) = &self.vocoder else {
+            return Err(Error::Input(
+                "debug_stages supports only v5 packages".into(),
+            ));
+        };
         let prepared = self.prepare_text(text);
         if !prepared.has_text {
             return Err(Error::Input("text is empty".into()));
@@ -762,10 +982,10 @@ impl Silero {
         // Der Rest greift auf das Gerät zu (auch die Tensor-Sichten unten): Sperre bis zum Ende.
         let _metal = metal_guard(&self.device);
         let output = self.acoustic_stage(&ids, voice)?;
-        let features = self.features_stage(&output.mel)?;
-        let spectrum = self.spectrum_stage(&features)?;
-        let data = self.readback_stage(&spectrum)?;
-        let audio = self.overlap_add_stage(&data)?;
+        let features = vocoder.features(&output.mel)?;
+        let spectrum = vocoder.spectrum(&features)?;
+        let data = vocoder.readback(&spectrum)?;
+        let audio = vocoder.overlap_add(&data)?;
         // Die Stufen liefern `[1, 1201, T]`; die Transposition ist nur eine Sicht ohne Kopie.
         // Der Metal-Spektrum-Graph spart das `minimum` und begrenzt erst in der ISTFT;
         // die Debug-Sicht muss aber den Modellvertrag `min(exp(x), 100)` zeigen.
@@ -863,5 +1083,43 @@ mod tests {
         ));
         assert!(matches!("".parse::<DeviceChoice>(), Err(Error::Input(_))));
         assert_eq!(DeviceChoice::default(), DeviceChoice::Auto);
+    }
+
+    const V5_PARTS_CONFIG: &str = r#"{
+        "symbols": "аб",
+        "symbol_to_id": {"а": 0, "б": 1},
+        "speakers": {"baya": 0},
+        "sample_rate": 48000,
+        "n_fft": 16,
+        "hop_length": 4,
+        "win_length": 16,
+        "max_positions": 5000
+    }"#;
+
+    const V4_PARTS_CONFIG: &str = r#"{
+        "symbols": "аб+",
+        "symbol_to_id": {"а": 0, "б": 1, "+": 2},
+        "speakers": {"mykyta": 0},
+        "sample_rate": 48000,
+        "n_fft": 16,
+        "hop_length": 4,
+        "win_length": 16,
+        "max_positions": 5000,
+        "architecture": "v4_ua",
+        "source_symbols": "_~|аб+",
+        "transliteration": {"а": "а", "б": "б"}
+    }"#;
+
+    #[test]
+    fn parts_loaders_reject_the_other_architecture() {
+        let error = Silero::load_v4_ua_from_parts(V5_PARTS_CONFIG, Vec::new())
+            .expect_err("v4-Loader muss v5 ablehnen")
+            .to_string();
+        assert!(error.contains("v4_ua"), "Fehler: {error}");
+
+        let error = Silero::load_uk_from_parts(V4_PARTS_CONFIG, Vec::new(), &[], &[], "")
+            .expect_err("v5-Loader muss v4 ablehnen")
+            .to_string();
+        assert!(error.contains("v5_cis_base_nostress"), "Fehler: {error}");
     }
 }

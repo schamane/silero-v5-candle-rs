@@ -1,5 +1,6 @@
 silero-v5-candle-rs is a Rust port of Silero v5 (v5_ru, v5_cis_ext,
-v5_cis_base_nostress and the v5_6_ru exporter).
+v5_cis_base_nostress and the v5_6_ru exporter) and the dedicated Ukrainian
+v4_ua and mykyta_v2 packages.
 
 Original: Silero Models, https://github.com/snakers4/silero-models
 Copyright (c) Silero Team.
@@ -21,6 +22,11 @@ The following parts are ports or adaptations of upstream code:
 - src/acoustic/, src/vocoder/, src/text/accentor.rs,
   src/text/bert_tokenizer.rs, src/text/homosolver.rs and the text
   preparation pipeline: Silero v5_ru package, CC BY-NC-SA 4.0.
+- src/vocoder/hifigan.rs and the v4_ua voicing path: Silero v4_ua package,
+  CC BY-NC, see README.
+- src/acoustic/tacotron2.rs and src/vocoder/hifigan_v2.rs: the Tacotron2 and
+  48-kHz HiFi-GAN/PQMF paths of the Silero mykyta_v2 package, CC BY-NC, see
+  README.
 - src/text/accentor_uk.rs and the Ukrainian accentor's n-gram/embedding
   logic in src/text/ngram.rs: silero-stress,
   https://github.com/snakers4/silero-stress
@@ -33,12 +39,27 @@ Model packages (not distributed with this repository)
 -----------------------------------------------------
 - v5_ru.pt and v5_cis_ext.pt: CC BY-NC-SA 4.0 (Silero Models main license).
 - v5_6_ru.pt (scripts/export_silero_v5_6.py): CC BY-NC-SA 4.0.
+- v4_ua.pt (scripts/export_silero_v4_ua.py): CC BY-NC, see README.
+- v22_mykyta_48k.pt (scripts/export_mykyta_v2.py): CC BY-NC, see README.
 - v5_cis_base_nostress.pt: MIT (LICENSE_CIS in silero-models),
   Copyright (c) 2025-present Silero Team.
   License text: legal/MIT-silero-cis.txt.
 - silero-stress accentor (scripts/export_accentor_uk.py): MIT,
   Copyright (c) 2020-present Silero Team.
   License text: legal/MIT-silero-stress.txt.
+
+Native Piper voice (optional, not distributed)
+----------------------------------------------
+- Voice model uk_UA-tetiana-high by Roman Stasyshyn,
+  https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high:
+  Apache-2.0. License text: legal/Apache-2.0.txt.
+  Downloaded separately; models/ is not in git.
+- Piper TTS runtime (piper-tts, OHF-Voice/piper1-gpl, the maintained fork of
+  Rhasspy/piper): GPL-3.0-or-later. It is installed by the user, invoked as a
+  separate process by scripts/piper_uk.sh and neither linked into nor
+  distributed with this repository. The original Rhasspy/piper is MIT.
+- scripts/piper_uk.sh and docs/piper-voice.md are original contents of this
+  repository (CC BY-NC-SA 4.0).
 
 SHA-256 values and the mapping to the export scripts are documented in the
 scripts and in README/SPEC.

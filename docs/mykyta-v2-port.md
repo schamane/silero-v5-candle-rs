@@ -1,0 +1,152 @@
+# mykyta_v2 Port (Ukrainisch, 48 kHz)
+
+Status: 2026-12-12. Entscheidung nach den Akanye-Experimenten: `mykyta_v2`
+gewinnt Timbre und Natürlichkeit (E5: 5/5), v4_ua ist zu synthetisch. Der
+48-kHz-Pfad ist portiert: Config/Textfrontend, Tacotron2 und HiFi-GAN/PQMF
+laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
+
+## Paket
+
+- URL: `https://models.silero.ai/models/tts/ua/v22_mykyta_48k.pt`
+- Größe: 133 MiB (139.082.455 Bytes), TorchScript-Package
+- SHA-256: `75d7428b8f355412aa1b6811f4e9d866022208347cbddf0f12659f8c158e3c50`
+- Stimme: `mykyta` (eine Stimme), 48 kHz
+- 46 Symbole:
+  `_~абвгдеёжзийклмнопрстуфхцчшьюяєіїґ +.,!?…:;–`
+- Referenz-WAVs: `listening/uk/dedicated/mykyta_v2-{auto,manual}.wav`
+  (Python/Torch, nicht bitgenau reproduzierbar, siehe Dropout)
+
+## Status
+
+- Export: `scripts/export_mykyta_v2.py` schreibt `models/mykyta-v2/config.json`
+  und `acoustic.safetensors` (130 MiB, 138 Tensoren, nur 48-kHz-Zweig +
+  Tacotron2).
+- Rust: `Architecture::MykytaV2`, eigener Textfrontend-Pfad, `Tacotron2`
+  (`src/acoustic/tacotron2.rs`), `HifiGanV2` (`src/vocoder/hifigan_v2.rs`),
+  `run_mykyta_v2` in `src/lib.rs`.
+- Golden: `scripts/mykyta_v2_golden.py` erzeugt dieselbe deterministische
+  Dropout-Maskenfolge wie der Rust-Port (Seed 1); der End-to-End-Vergleich
+  liegt bei max. **0,000107** (1e-3-Toleranz).
+- E7-Hörtest: Seed 1 klingt am besten und kommt der Python-Referenz am
+  nächsten; Seed 6 verliert das erste Wort. Seed 1 ist der Default.
+- CPU-Latenz: 1,88 s Audio in 0,40 s (RTF 0,216) auf dem M1; der
+  autoregressive Decoder ist erwartungsgemäß langsamer als v4/v5.
+- Metal: funktioniert; der Smoke-Test `mykyta_v2_metal_matches_cpu` vergleicht
+  CPU und Metal und liegt aktuell bei max. **1,06e-4** (90.000 Samples). Der
+  Metal-Pfad ist langsamer als die CPU, deshalb bleibt `DeviceChoice::Auto` für
+  `mykyta_v2` auf der CPU; explizites `metal` wird respektiert.
+- Längen: `tests/mykyta_lengths.rs` prüft `Я.` (22.800 Samples), einen einzelnen
+  Chunk mit 168 Zeichen (565.800 Samples, Deckel 600.000) und die bitgleiche
+  Übereinstimmung von `synthesize_text` mit der Aneinanderreihung von
+  `synthesize_chunks`.
+- Tests: `cargo test --release --test golden_mykyta_v2` → 2 bestanden
+  (Golden-Diff 0,000107; Metal max. 1,06e-4).
+  `cargo test --release --test mykyta_lengths` → 3 bestanden in 9,7 s.
+- WASM ist bewusst kein Ziel: Das Paket ist ~130 MiB, und es gibt kein
+  `loadV2`/`load_mykyta_v2_from_parts`. Unterstützter Pfad ist die native CPU.
+
+### Dropout und Länge
+
+Das TorchScript-Prenet ruft `functional.dropout(..., training=True)` hart auf,
+auch in `eval()`. Ohne Dropout wird die Gate-Schleife degeneriert (kein
+verständliches Audio); mit dem Paket-Dropout ist die Ausgabe stochastisch. Der
+Rust-Port ersetzt den Dropout durch eine feste xorshift64*-Maskenfolge (Seed 1)
+und ist damit deterministisch. Die Decoder-Länge wird auf
+`ids.len() * 25 / 4` Frames begrenzt (min. 50, max. 1000); für den Testtext
+sind das 150 Frames. Das Gate stoppt früher, wenn es über 0,5 steigt; das
+Paket trimmt die Ausgabe auf `mel_lengths * 600` Samples.
+
+## Architektur
+
+### Textfrontend
+
+`prepare_text_input` im Paket:
+
+1. `text.lower()`
+2. alle Zeichen außer `symbols[2:]` entfernen (also `_` und `~` raus)
+3. Whitespace zu einem Leerzeichen, trimmen
+4. wenn das letzte Zeichen nicht `.`, `!` oder `?` ist: `.` anhängen
+5. `symbols[1]` (`~`) anhängen
+6. Zeichen auf IDs abbilden
+
+Kein `|`-Präfix (anders als v5/v4), keine Transliteration, kein Akzentor. Der
+`+`-Stressmarker bleibt im Alphabet. Texte über 140 Zeichen warnen nur.
+
+### Akustik (Tacotron2)
+
+- `embedding`: 46 × 512
+- Encoder: 3 × (Conv1d 512→512, kernel 5, padding 2, BatchNorm1d, ReLU,
+  Dropout 0.5 im Training) + bidirektionaler LSTM 256 (Ausgabe 512)
+- Decoder:
+  - Prenet: Linear 128→256, ReLU, Dropout 0.5; Linear 256→256, ReLU, Dropout
+  - Attention-RNN: LSTMCell 768→1024 (Prenet 256 + Context 512)
+  - Location-Layer: Conv1d 2→32, kernel 31, padding 15; Linear 32→128
+  - Attention: Query 1024→128, Memory 512→128, V 128→1, tanh, softmax,
+    `bmm` über den Encoder-Speicher
+  - Decoder-RNN: LSTMCell 1536→1024 (Attention-Hidden 1024 + Context 512)
+  - Linear-Projektion 1536→128, Gate 1536→1
+  - autoregressive Schleife bis Gate ≤ 0.5 oder 1000 Schritte
+  - Postnet: 5 × (Conv1d 512→512/128, kernel 5, padding 2, BatchNorm, tanh),
+    Restverbindung zum Mel
+- Mel: 128 Bänder; ein Mel-Frame entspricht 600 Samples bei 48 kHz
+- **Dropout-Quirk:** Das TorchScript-Prenet ruft
+  `functional.dropout(..., training=True)` hart auf, auch in `eval()`. Die
+  Python-Referenz ist deshalb stochastisch (gleicher Satz, unterschiedliche
+  Länge/Audio). Der Rust-Port läuft ohne Dropout; bitgenaue Golden-Parität ist
+  nicht möglich. Für Tests: deterministische Python-Referenz mit Dropout aus
+  oder Listening-/Struktur-Goldens.
+
+### Vocoder (48-kHz-Zweig)
+
+Nur dieser Zweig wird gebraucht; `conv_pre.0`, `ups`, `resblocks`, `conv_post`
+und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
+
+- `conv_pre.1`: Conv1d 128→512, kernel 7, padding 3
+- 4 Upsample-Stufen `ups_u`: (512→256, k6, s3), (256→128, k10, s5),
+  (128→64, k10, s5), (64→64, k4, s2)
+- je Stufe 3 ResBlock2 (`resblocks_u` 0–11): LeakyReLU 0.1, Conv k3/k7/k11,
+  Rest, LeakyReLU, Conv, Rest
+- LeakyReLU 0.1 vor jedem Upsample; Summe der drei ResBlocks / 3
+- LeakyReLU 0.01, `conv_post_u` 64→4, kernel 7, padding 3
+- PQMF-Synthese: `updown_filter * 4` als ConvTranspose1d (stride 4),
+  `G` Conv1d 4→1, kernel 63, padding 31, tanh-Gate bei Peak > 1
+- Ausgabe: 48 kHz mono
+
+## Rust-Arbeit
+
+1. **Config/Architektur**: `Architecture::MykytaV2`, `mel_bins=128`,
+   Vocoder-Name `hifigan_v2_48k`; v5-ISTFT-Felder (`n_fft`, `hop`, `win`)
+   dürfen 0 sein; `sequence` ohne `|`, mit `~` am Ende.
+2. **Textfrontend**: eigener Pfad in `prepare_text_input`; Symbole 46,
+   `.`-Ergänzung, `~`-Suffix, 140-Zeichen-Warnung (oder Fehler).
+3. **Tacotron2**: neues Modul `src/acoustic/tacotron2.rs`; LSTM/LSTMCell aus
+   `candle_nn`; BatchNorm-Inferenz aus running stats; Attention; autoregressive
+   Decoder-Schleife; Postnet.
+4. **Vocoder**: `HifiGanV2` (48-kHz-Zweig) mit LeakyReLU statt SnakeBeta;
+   PQMF wie v4.
+5. **Pipeline**: `VocoderModel::MykytaV2`, `run_mykyta_v2`; Metal-Sperre wie
+   v5/v4; `synthesize`/`synthesize_text`; `accent_text` bleibt ohne Akzentor.
+6. **Export/Goldens**: `scripts/export_mykyta_v2.py` schreibt `config.json`,
+   `acoustic.safetensors` (nur 48-kHz-Zweig + Tacotron), `golden/`.
+7. **Tests**: Textfrontend, Config, Tacotron2-Formen, Vocoder-Formen, ein
+   End-to-End-Audio-Test gegen eine deterministische Python-Referenz oder
+   Listening.
+8. **WASM/Größe**: bewusst kein Ziel. 130 MiB Paketgröße und fehlendes
+   `loadV2`/`load_mykyta_v2_from_parts` machen den Browserpfad unrealistisch;
+   unterstützt wird die native CPU (Metal optional).
+
+## Risiken
+
+- Der autoregressive Decoder ist deutlich langsamer als v4/v5 (RTF 0,216 auf
+  dem M1); Metal ist noch langsamer. WASM ist kein Ziel.
+- Die Frame-Obergrenze `ids.len() * 25 / 4` ist eine Heuristik; kurze und lange
+  Texte sind jetzt durch `tests/mykyta_lengths.rs` abgedeckt.
+- BatchNorm/LSTM-Numerik auf Metal weicht von der CPU ab; der Smoke-Test hält
+  die Abweichung unter 1e-3.
+- 130 MiB Paketgröße; Ladezeit und Speicherbedarf bleiben entsprechend hoch.
+- Lizenz: Silero-Modell, CC BY-NC; Attribution in `NOTICE`, README und
+  `legal/` ist ergänzt.
+
+## Nächster Schritt
+
+1. Regressionslauf `make check` inkl. v5/v4-Goldens.

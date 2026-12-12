@@ -4,7 +4,7 @@
 //! `clean_star_text`; gearbeitet wird ausschließlich auf `Vec<char>`, damit
 //! Indizes wie in Pythons Codepoint-Strings bleiben.
 
-use crate::config::Config;
+use crate::config::{Architecture, Config};
 
 /// Ergebnis von `prepare_text_input`.
 #[cfg_attr(
@@ -13,16 +13,22 @@ use crate::config::Config;
 )]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedText {
-    /// Gefilterter Text mit `^`-Sternsyntax.
+    /// Gefilterter Text mit `^`-Sternsyntax (v5) oder ASCII-Transliteration (v4_ua).
     pub sentence: Vec<char>,
     /// Nur für Tests (`tests/golden.rs`); die Pipeline liest dieses Feld nicht.
-    /// Enthält nur `[а-я\- ]`.
+    /// Enthält bei v5 nur `[а-я\- ]`, bei v4_ua nur `[a-z1-9\- ]`.
     pub clean: Vec<char>,
     pub has_text: bool,
 }
 
 /// `prepare_text_input` für Klartext (kein Phonem-Modus).
 pub(crate) fn prepare_text_input(config: &Config, text: &str) -> PreparedText {
+    if config.architecture() == Architecture::V4Ua {
+        return prepare_v4_text_input(config, text);
+    }
+    if config.architecture() == Architecture::MykytaV2 {
+        return prepare_mykyta_v2_text_input(config, text);
+    }
     let allowed = config.allowed_chars();
     // Kleinschreibung, Zeichenersetzung und Filter wirken jeweils auf ein Zeichen
     // ohne Bezug zu den Nachbarn; ein Durchlauf liefert daher dieselbe Folge.
@@ -55,6 +61,79 @@ pub(crate) fn prepare_text_input(config: &Config, text: &str) -> PreparedText {
     // `sentence` ist bereits auf `symbols[3:]` gefiltert. Jeder Buchstabe daraus
     // ist Text; für `v5_cis_ext` zählen so auch `і/ї/є/ґ`.
     let has_text = sentence.iter().any(|ch| ch.is_alphabetic());
+    PreparedText {
+        sentence,
+        clean,
+        has_text,
+    }
+}
+
+/// Textfrontend des dedizierten `v4_ua`-Pakets.
+///
+/// Entspricht `prepare_text_input` aus dem TorchScript-Paket: Kleinschreibung,
+/// `—` -> `–` (das anschließend aus dem Alphabet fällt), `‑` -> `-`, Filter auf
+/// `source_symbols[3:]`, Whitespace kollabieren, transliterieren und die
+/// `clean`-Fassung aus `[a-z1-9- ]` bilden. `^` und typografische Apostrophe
+/// gehören nicht zum v4-Alphabet und werden entfernt.
+fn prepare_v4_text_input(config: &Config, text: &str) -> PreparedText {
+    let allowed = config.source_allowed_chars();
+    let mut filtered = String::with_capacity(text.len());
+    for ch in text.chars() {
+        for lower in ch.to_lowercase() {
+            let mapped = match lower {
+                '\u{2014}' => '\u{2013}', // — -> –; v4 entfernt danach beide
+                '\u{2011}' => '-',        // ‑ -> -
+                // Python filtert `\n` und `\t` als unbekannte Zeichen; für Wörter
+                // ist ein Leerzeichen die brauchbare Abbildung (bewusste Abweichung).
+                ch if ch.is_whitespace() => ' ',
+                other => other,
+            };
+            if allowed.contains(&mapped) {
+                filtered.push(mapped);
+            }
+        }
+    }
+    let filtered = collapse_whitespace(&filtered);
+    let sentence: String = filtered
+        .chars()
+        .map(|ch| config.transliterate(ch))
+        .collect();
+    let clean: Vec<char> = sentence
+        .chars()
+        .filter(|ch| matches!(ch, 'a'..='z' | '1'..='9' | '-' | ' '))
+        .collect();
+    let has_text = clean.iter().any(|ch| *ch != ' ');
+    PreparedText {
+        sentence: sentence.chars().collect(),
+        clean,
+        has_text,
+    }
+}
+
+/// Textfrontend des `mykyta_v2`-Pakets.
+///
+/// Entspricht `prepare_text_input` aus dem Paket: Kleinschreibung, Filter auf
+/// `symbols[2:]`, Whitespace kollabieren. Das Paket ergänzt vor dem `~` einen
+/// Punkt, wenn der Text nicht mit `.`, `!` oder `?` endet; das macht
+/// [`crate::config::Config::sequence`].
+fn prepare_mykyta_v2_text_input(config: &Config, text: &str) -> PreparedText {
+    let allowed = config.allowed_chars();
+    let mut filtered = String::with_capacity(text.len());
+    for ch in text.chars() {
+        for lower in ch.to_lowercase() {
+            if allowed.contains(&lower) {
+                filtered.push(lower);
+            }
+        }
+    }
+    let sentence = collapse_whitespace(&filtered);
+    let sentence: Vec<char> = sentence.chars().collect();
+    let clean: Vec<char> = sentence
+        .iter()
+        .copied()
+        .filter(|ch| ch.is_alphabetic())
+        .collect();
+    let has_text = !clean.is_empty();
     PreparedText {
         sentence,
         clean,
@@ -302,6 +381,40 @@ mod tests {
         Some(Config::load(&path).unwrap_or_else(|err| panic!("config.json lädt nicht: {err}")))
     }
 
+    fn v4_config() -> Option<Config> {
+        use std::io::Write;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("models/silero-v4-ua/config.json");
+        if !path.is_file() {
+            if std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some() {
+                panic!(
+                    "SILERO_REQUIRE_GOLDEN gesetzt, aber {} fehlt",
+                    path.display()
+                );
+            }
+            let _ = writeln!(std::io::stderr(), "SKIP: {} fehlt", path.display());
+            return None;
+        }
+        Some(Config::load(&path).unwrap_or_else(|err| panic!("config.json lädt nicht: {err}")))
+    }
+
+    fn mykyta_v2_config() -> Option<Config> {
+        use std::io::Write;
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2/config.json");
+        if !path.is_file() {
+            if std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some() {
+                panic!(
+                    "SILERO_REQUIRE_GOLDEN gesetzt, aber {} fehlt",
+                    path.display()
+                );
+            }
+            let _ = writeln!(std::io::stderr(), "SKIP: {} fehlt", path.display());
+            return None;
+        }
+        Some(Config::load(&path).unwrap_or_else(|err| panic!("config.json lädt nicht: {err}")))
+    }
+
     fn as_string(chars: &[char]) -> String {
         chars.iter().collect()
     }
@@ -440,5 +553,85 @@ mod tests {
         assert!(!prepare_text_input(&config, "-").has_text);
         assert!(!prepare_text_input(&config, "- — !").has_text);
         assert!(prepare_text_input(&config, "Привет").has_text);
+    }
+
+    #[test]
+    fn v4_text_matches_python_frontend() {
+        let Some(config) = v4_config() else { return };
+        let cases = [
+            (
+                "Я любл+ю нос+ити в+оду.",
+                "6 lybl+y nos+iti v+odu.",
+                "6 lybly nositi vodu",
+            ),
+            (
+                "К+отики - пухн+асті жив+отики.",
+                "k+otiki - puhn+ast8 jiv+otiki.",
+                "kotiki - puhnast8 jivotiki",
+            ),
+            (
+                "ПРИВІТ! Як справи?",
+                "priv8t! 6k spravi?",
+                "priv8t 6k spravi",
+            ),
+            ("п'ять п’ять пять", "p'6t5 p6t5 p6t5", "p6t5 p6t5 p6t5"),
+            (
+                "Пір’я! У кого – з вірності…",
+                "p8r6! u kogo z v8rnost8#",
+                "p8r6 u kogo z v8rnost8",
+            ),
+            (
+                "Їжак ґава єнот іграшка",
+                "9jak 0ava 7not 8grawka",
+                "9jak ava 7not 8grawka",
+            ),
+            ("а^б a+b — – …", "ab + #", "ab  "),
+            ("Привіт\nсвіт\tтест", "priv8t sv8t test", "priv8t sv8t test"),
+            ("- — !", "- !", "- "),
+        ];
+        for (text, sentence, clean) in cases {
+            let prepared = prepare_text_input(&config, text);
+            assert_eq!(as_string(&prepared.sentence), sentence, "Satz für {text:?}");
+            assert_eq!(as_string(&prepared.clean), clean, "clean für {text:?}");
+            assert!(prepared.has_text, "has_text für {text:?}");
+        }
+        let empty = prepare_text_input(&config, "hello 123");
+        assert!(empty.sentence.is_empty());
+        assert!(empty.clean.is_empty());
+        assert!(!empty.has_text);
+    }
+
+    #[test]
+    fn mykyta_v2_frontend_filters_and_frames() {
+        let Some(config) = mykyta_v2_config() else {
+            return;
+        };
+        let prepared = prepare_text_input(&config, "Я любл+ю нос+ити в+оду.");
+        assert_eq!(as_string(&prepared.sentence), "я любл+ю нос+ити в+оду.");
+        assert!(prepared.has_text);
+        let ids = config.sequence(&prepared.sentence).expect("Sequenz");
+        assert_eq!(ids.len(), prepared.sentence.len() + 1, "nur `~` kommt dazu");
+        assert_eq!(
+            *ids.last().expect("nicht leer"),
+            config.symbol_id('~').expect("Tilde")
+        );
+
+        let plain = prepare_text_input(&config, "Привіт");
+        assert_eq!(as_string(&plain.sentence), "привіт");
+        let ids = config.sequence(&plain.sentence).expect("Sequenz");
+        assert_eq!(
+            ids.len(),
+            plain.sentence.len() + 2,
+            "Punkt und `~` kommen dazu"
+        );
+        assert_eq!(config.symbol_id('.').expect("Punkt"), ids[ids.len() - 2]);
+        assert_eq!(config.symbol_id('~').expect("Tilde"), ids[ids.len() - 1]);
+
+        let filtered = prepare_text_input(&config, "а — б – в");
+        assert_eq!(as_string(&filtered.sentence), "а б – в");
+        let apostrophe = prepare_text_input(&config, "пір’я");
+        assert_eq!(as_string(&apostrophe.sentence), "піря");
+        assert!(!prepare_text_input(&config, "!?.").has_text);
+        assert!(!prepare_text_input(&config, "123").has_text);
     }
 }

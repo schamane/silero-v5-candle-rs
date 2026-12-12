@@ -1,0 +1,254 @@
+//! End-to-End-Test des dedizierten ukrainischen v4_ua-Pakets.
+//!
+//! Prüft Textfrontend, Loader, Akustik und den 48-kHz-HiFi-GAN/PQMF-Vocoder
+//! gegen die Python-Goldens. Läuft nur im Release-Build und mit
+//! `models/silero-v4-ua/`; ohne `SILERO_REQUIRE_GOLDEN` wird übersprungen.
+#![cfg(feature = "test-util")]
+
+use std::fs;
+use std::path::Path;
+
+use candle_core::Device;
+
+use silero_v5_candle::Silero;
+
+fn skip_or_fail(reason: &str) {
+    if std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some() {
+        panic!("{reason}");
+    }
+    eprintln!("SKIP: {reason}");
+}
+
+fn max_abs_diff(got: &[f32], want: &[f32]) -> f32 {
+    assert_eq!(got.len(), want.len(), "Audio-Längen weichen ab");
+    got.iter()
+        .zip(want)
+        .map(|(got, want)| (got - want).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn v4_ua_pipeline_matches_python() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v4_ua-Golden braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua");
+    let text_path = dir.join("golden/text.jsonl");
+    let weights = dir.join("acoustic.safetensors");
+    if !text_path.is_file() || !weights.is_file() {
+        skip_or_fail("models/silero-v4-ua fehlt");
+        return;
+    }
+
+    let lines = fs::read_to_string(&text_path).expect("v4_ua text.jsonl ist lesbar");
+    let cases: Vec<serde_json::Value> = lines
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("v4_ua text.jsonl ist gültiges JSON"))
+        .collect();
+    assert!(!cases.is_empty(), "v4_ua text.jsonl ist leer");
+
+    let model =
+        Silero::load_reference_with_device(&dir, &Device::Cpu).expect("v4_ua-Referenzmodell lädt");
+    let mut checked = 0;
+    for case in cases {
+        let id = case["id"].as_u64().expect("id");
+        let text = case["text"].as_str().expect("text");
+        let prepared = case["prepared"].as_str().expect("prepared");
+        let voice = case["voice"].as_str().expect("voice");
+
+        let got_prepared = model
+            .accent_text(text, voice)
+            .expect("v4_ua-Textfrontend läuft");
+        assert_eq!(got_prepared, prepared, "v4_ua prepared für id {id}");
+
+        let audio = model.synthesize(text, voice).expect("v4_ua-Synthese läuft");
+        let golden_path = dir.join(format!("golden/uk-{id}.safetensors"));
+        let golden =
+            candle_core::safetensors::load(&golden_path, &Device::Cpu).expect("v4_ua-Golden lädt");
+        let expected = golden
+            .get("audio")
+            .expect("audio im Golden")
+            .to_vec1::<f32>()
+            .expect("audio als Vektor");
+        let diff = max_abs_diff(&audio, &expected);
+        assert!(
+            diff < 1e-2,
+            "v4_ua audio diff für id {id} ist {diff} >= 1e-2"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "kein v4_ua-Fall geprüft");
+}
+
+#[test]
+fn v4_ua_parts_loader_matches_python() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v4_ua-Parts-Golden braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua");
+    let config_path = dir.join("config.json");
+    let weights_path = dir.join("acoustic.safetensors");
+    if !config_path.is_file() || !weights_path.is_file() {
+        skip_or_fail("models/silero-v4-ua fehlt");
+        return;
+    }
+    let config = fs::read_to_string(&config_path).expect("v4_ua config.json ist lesbar");
+    let weights = fs::read(&weights_path).expect("v4_ua acoustic.safetensors ist lesbar");
+    let model = Silero::load_v4_ua_from_parts(&config, weights).expect("v4_ua-Parts-Loader lädt");
+    let audio = model
+        .synthesize("Я любл+ю нос+ити в+оду.", "mykyta")
+        .expect("v4_ua-Parts-Synthese läuft");
+    let golden_path = dir.join("golden/uk-0.safetensors");
+    let golden =
+        candle_core::safetensors::load(&golden_path, &Device::Cpu).expect("v4_ua-Golden lädt");
+    let expected = golden
+        .get("audio")
+        .expect("audio im Golden")
+        .to_vec1::<f32>()
+        .expect("audio als Vektor");
+    let diff = max_abs_diff(&audio, &expected);
+    assert!(
+        diff < 1e-2,
+        "v4_ua Parts-Loader audio diff ist {diff} >= 1e-2"
+    );
+}
+
+#[test]
+fn v4_ua_dictionary_stresses_known_words() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v4_ua-Wörterbuchtest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua");
+    if !dir.join("acoustic.safetensors").is_file() {
+        skip_or_fail("models/silero-v4-ua fehlt");
+        return;
+    }
+    if !dir.join("stress_dict.tsv").is_file() {
+        skip_or_fail("models/silero-v4-ua/stress_dict.tsv fehlt");
+        return;
+    }
+    let model =
+        Silero::load_with_device(&dir, &Device::Cpu).expect("v4_ua-Modell mit Wörterbuch lädt");
+    let accented = model
+        .accent_text(
+            "Вона міцно взяла його за руку і повела до виходу.",
+            "mykyta",
+        )
+        .expect("v4_ua-Wörterbuch betont");
+    assert!(
+        accented.contains("r+uku"),
+        "руку nicht aus dem Wörterbuch betont: {accented:?}"
+    );
+
+    let manual = model
+        .accent_text("Я любл+ю нос+ити в+оду.", "mykyta")
+        .expect("manuelle Marken bleiben");
+    assert!(
+        manual.contains("l+y") && manual.contains("nos+iti"),
+        "manuelle Marken verloren: {manual:?}"
+    );
+}
+
+#[test]
+fn v4_ua_parallel_text_equals_sequential_chunks() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v4_ua-Paralleltest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua");
+    if !dir.join("acoustic.safetensors").is_file() {
+        skip_or_fail("models/silero-v4-ua fehlt");
+        return;
+    }
+    let model =
+        Silero::load_with_device(&dir, &Device::Cpu).expect("v4_ua-Modell mit Wörterbuch lädt");
+    let text = "Я любл+ю нос+ити в+оду. К+отики - пухн+асті жив+отики. ".repeat(8);
+    let parts: Vec<Vec<f32>> = model
+        .synthesize_chunks(&text, "mykyta")
+        .collect::<Result<_, _>>()
+        .expect("v4_ua-Chunks laufen");
+    assert!(parts.len() > 1, "Text muss mehrere Chunks ergeben");
+    let sequential = parts.concat();
+    let parallel = model
+        .synthesize_text(&text, "mykyta")
+        .expect("v4_ua parallel läuft");
+    assert_eq!(parallel.len(), sequential.len(), "Länge");
+    let differing = parallel
+        .iter()
+        .zip(&sequential)
+        .filter(|(a, b)| a.to_bits() != b.to_bits())
+        .count();
+    assert_eq!(differing, 0, "{differing} Samples weichen bitweise ab");
+}
+
+#[test]
+fn v4_ua_metal_matches_cpu() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v4_ua-Metal-Test braucht --release");
+        return;
+    }
+    let device = silero_v5_candle::default_device();
+    if !device.is_metal() {
+        skip_or_fail("kein Metal-Gerät");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua");
+    if !dir.join("acoustic.safetensors").is_file() {
+        skip_or_fail("models/silero-v4-ua fehlt");
+        return;
+    }
+    let cpu =
+        Silero::load_reference_with_device(&dir, &Device::Cpu).expect("v4_ua-CPU-Modell lädt");
+    let metal = Silero::load_reference_with_device(&dir, &device).expect("v4_ua-Metal-Modell lädt");
+    let text = "Я любл+ю нос+ити в+оду.";
+    let expected = cpu.synthesize(text, "mykyta").expect("CPU-Synthese");
+    let actual = metal.synthesize(text, "mykyta").expect("Metal-Synthese");
+    let diff = max_abs_diff(&actual, &expected);
+    assert!(diff < 1e-3, "v4_ua Metal vs CPU diff {diff} >= 1e-3");
+}
+
+/// Liest `config.json` eines Modellpakets oder überspringt ohne Modelle.
+fn optional_config(dir: &str) -> Option<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(dir)
+        .join("config.json");
+    if !path.is_file() {
+        skip_or_fail(&format!("{} fehlt", path.display()));
+        return None;
+    }
+    Some(fs::read_to_string(&path).expect("config.json ist lesbar"))
+}
+
+#[test]
+fn uk_loader_rejects_v4_ua_config() {
+    let Some(config) = optional_config("models/silero-v4-ua") else {
+        return;
+    };
+    // Leere Gewichte: die Architekturprüfung muss vor dem Laden greifen.
+    let error = Silero::load_uk_from_parts(&config, Vec::new(), &[], &[], "")
+        .expect_err("load_uk_from_parts muss ein v4_ua-Paket ablehnen")
+        .to_string();
+    assert!(
+        error.contains("load_v4_ua_from_parts"),
+        "Fehler nennt den falschen Konstruktor: {error}"
+    );
+}
+
+#[test]
+fn v4_ua_loader_rejects_v5_config() {
+    let Some(config) = optional_config("models/silero-v5-cis-base-nostress") else {
+        return;
+    };
+    // Leere Gewichte: die Architekturprüfung muss vor dem Laden greifen.
+    let error = Silero::load_v4_ua_from_parts(&config, Vec::new())
+        .expect_err("load_v4_ua_from_parts muss ein v5-Paket ablehnen")
+        .to_string();
+    assert!(
+        error.contains("load_v4_ua_from_parts") && error.contains("v4_ua"),
+        "Fehler nennt den falschen Konstruktor: {error}"
+    );
+}

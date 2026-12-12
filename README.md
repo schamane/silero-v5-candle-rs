@@ -2,13 +2,15 @@
 
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
-Silero v5 text-to-speech in Rust on [candle](https://github.com/huggingface/candle).
+Silero text-to-speech in Rust on [candle](https://github.com/huggingface/candle).
 One plain-text chunk in, 48 kHz mono f32 PCM out. Metal on macOS; CPU where Metal
-is unavailable or disabled. Russian (`v5_ru`),
-the CIS base model (`v5_cis_base_nostress`) and `v5_cis_ext` are supported. Both
-CIS packages can bundle the Ukrainian n-gram accentor; for `v5_cis_ext` it is
-optional and only applied to `ukr_*` voices. The other CIS languages in those
-packages are not wired up yet: they need the `ext_alph` conversion.
+is unavailable or disabled. Russian (`v5_ru`), the CIS base model
+(`v5_cis_base_nostress`), `v5_cis_ext`, the experimental dedicated Ukrainian
+`v4_ua` and the quality winner `mykyta_v2` are supported. Both CIS packages can
+bundle the Ukrainian n-gram accentor; for `v5_cis_ext` it is optional and only
+applied to `ukr_*` voices. The other CIS languages in those packages are not
+wired up yet: they need the `ext_alph` conversion. `v4_ua` and `mykyta_v2` have
+no automatic stress model and use a direct 48 kHz HiFi-GAN/PQMF vocoder.
 
 **This project is 100% AI-based.** All code, tests, benchmarks and documentation
 were written by AI coding agents; the maintainer directs the work, reviews the
@@ -22,7 +24,9 @@ The crate is a port of the Silero TorchScript pipeline and owns all of it:
   dictionary; Ukrainian n-gram accentor for `v5_cis_base_nostress` and, if
   bundled, `v5_cis_ext`;
 - acoustic model: duration/pitch predictors, encoder, LengthRegulator, HourGlass;
-- vocoder: ConvNeXt backbone, ISTFT head.
+  Tacotron2/LSTM for `mykyta_v2`;
+- vocoder: ConvNeXt backbone and ISTFT head for v5; HiFi-GAN/PQMF generator for
+  `v4_ua` and `mykyta_v2`.
 
 Not affiliated with or endorsed by Silero.
 
@@ -34,8 +38,9 @@ Not affiliated with or endorsed by Silero.
   `--no-default-features` for the CPU-only variant.
 - Optional on macOS: Apple Accelerate via `--features accelerate` (CPU BLAS;
   about 1.7–1.9× faster than candle's pure-Rust CPU GEMM on an M1 in earlier measurements, not re-measured).
-- Model files under `models/silero-v5-ru/`, `models/silero-v5-cis-ext/` and/or
-  `models/silero-v5-cis-base-nostress/` (not in git, see below)
+- Model files under `models/silero-v5-ru/`, `models/silero-v5-cis-ext/`,
+  `models/silero-v5-cis-base-nostress/`, `models/silero-v4-ua/` and/or
+  `models/mykyta-v2/` (not in git, see below)
 
 ## Usage
 
@@ -79,7 +84,7 @@ crash when buffers are released concurrently); the CPU ISTFT runs outside it. A 
 failure mid-run surfaces as `Err(Error::Pipeline)` with no CPU fallback, and a panic in a
 thread poisons candle's command encoder for later Metal calls.
 
-Long text should use `Silero::synthesize_text`, which splits it into chunks of at most 400 characters and joins the audio without a pause. Chunks run in parallel on both CPU and Metal, up to `MAX_PARALLEL_CHUNKS` (8).
+Long text should use `Silero::synthesize_text`, which splits it into chunks of at most 400 characters and joins the audio without a pause. Chunks run in parallel on both CPU and Metal, up to `MAX_PARALLEL_CHUNKS` (8) for v5; `v4_ua` uses 4 because its kernel-11 convs need large `im2col` scratch.
 
 Five voices: `aidar`, `baya`, `kseniya`, `xenia`, `eugene`. Plain text only: no SSML
 pauses, no `speaker="random"`.
@@ -193,6 +198,93 @@ uv run scripts/stress_uk.py examples/ukrainian-long.txt -o /tmp/ukrainian_stress
 The Rust text frontend maps typographic apostrophes to `'` and keeps `!`, `'` and
 dashes, which the original CIS filter used to drop.
 
+#### Female voice (Piper)
+
+The female Ukrainian voice is Piper `uk_UA-tetiana-high`, run as a native
+sidecar: it is not part of the crate or the WASM build. Put the model in
+`models/piper-tetiana/` (see [`docs/piper-voice.md`](docs/piper-voice.md)) and
+run:
+
+```sh
+scripts/piper_uk.sh --out ukrainian-female.wav -- "Я любл+ю нос+ити в+оду."
+```
+
+`+` marks become combining acute accents for Piper; `afconvert` lifts the
+22050 Hz model to 48 kHz. Install commands, licenses, the `make piper-uk`
+target and the 22050 Hz fallback are documented in
+[`docs/piper-voice.md`](docs/piper-voice.md).
+
+### Experimental `v4_ua` export
+
+The dedicated Ukrainian `v4_ua` package is exported with
+`scripts/export_silero_v4_ua.py` (SHA-256 `ee14ace1…`, CC BY-NC) to
+`models/silero-v4-ua/`: 48 ASCII symbols, 3 speaker rows, 48 kHz and a direct
+HiFi-GAN/PQMF waveform. The v4 text frontend, loader, acoustic/predictor path and
+48 kHz vocoder run through `Silero::load`; `synthesize` and `synthesize_text`
+work. The WASM bridge loads v4 with `loadV4(config, acoustic)`; the model
+directory is gitignored.
+
+```sh
+cargo run --release --bin silero -- \
+    --model models/silero-v4-ua --voice mykyta \
+    --out /tmp/uk-v4.wav -- "Я любл+ю нос+ити в+оду."
+```
+
+v4_ua has no n-gram accentor. Without a dictionary, put `+` before the stressed
+vowel; the acoustic model otherwise uses its implicit stress. For broader
+coverage, generate the optional Ukrainian word dictionary from the public
+Wiktionary-derived list:
+
+```sh
+uv run scripts/export_stress_dict.py --lang uk /tmp/uk-stress-dict.gz \
+    models/silero-v4-ua/stress_dict.tsv
+```
+
+When the file exists, `Silero::load` applies it to source words before the v4
+transliteration; explicit `+` marks win. The in-memory/WASM v4 loader
+(`Silero::load_v4_ua_from_parts`, `loadV4`) does not read the dictionary file;
+pass `+` there.
+
+### `mykyta_v2` export (Tacotron2, 48 kHz)
+
+The quality winner from the Ukrainian listening tests is the Silero `mykyta_v2`
+package (`v22_mykyta_48k.pt`, 133 MiB, CC BY-NC). The Rust port uses only the
+48-kHz HiFi-GAN/PQMF branch and runs the Tacotron2/LSTM acoustic model
+end-to-end:
+
+```sh
+uv run --with torch --with safetensors scripts/export_mykyta_v2.py \
+    /tmp/v22_mykyta_48k.pt
+cargo run --release --bin silero -- \
+    --model models/mykyta-v2 --voice mykyta \
+    --out /tmp/mykyta-v2.wav -- "Я любл+ю нос+ити в+оду."
+```
+
+The package's TorchScript prenet hardcodes dropout in inference. The Rust port
+replaces it with a fixed xorshift64* mask sequence (seed 1), so the output is
+deterministic; `scripts/mykyta_v2_golden.py` generates a reference with the
+same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.000107). The
+decoder is capped at `ids.len() * 25 / 4` frames (50–1000). CPU synthesis of
+1.88 s audio takes about 0.40 s on the M1 (RTF 0.216); Metal works (max.
+9.2e-5 difference) but is slower (3.49 s), so `DeviceChoice::Auto` stays on the
+CPU for `mykyta_v2` and only an explicit `metal` forces the GPU. Details:
+[`docs/mykyta-v2-port.md`](docs/mykyta-v2-port.md).
+
+### Ukrainian listening test
+
+`./listening/generate-uk.sh` (or `make listen-uk`) writes a local A/B set to
+`listening/uk/`: base vs ext voices, a Russian-voice control, automatic vs
+explicit stress, and a no-accentor variant. No browser or WASM build is needed.
+
+```sh
+./listening/generate-uk.sh
+open listening/uk
+```
+
+The generated WAVs are gitignored. The manual `+` test lines are not a general
+stress dictionary; use the pairs to hear whether the accentor or the voice is
+the dominant problem. The implementation plan is in `docs/uk-quality-plan.md`.
+
 ## Model files
 
 The weights are **not** distributed here. They derive from the Silero v5_ru package,
@@ -237,6 +329,9 @@ cargo test --release --no-default-features --test golden   # same suite on the C
 cargo test --release --no-default-features --features accelerate --test golden
 cargo test --release --test golden_cis        # Ukrainian sentence against the Python reference
 cargo test --release --test golden_cis_nostress   # 2 CIS-base sentences with the Python accentor
+cargo test --release --test golden_v4              # v4_ua text frontend, parts loader and 2 sentences
+cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder vs deterministic reference, plus CPU/Metal smoke
+cargo test --release --test mykyta_lengths         # short/long bounds and chunk-boundary determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences
 cargo test --release --test accent_dictionary      # optional stress_dict.tsv + accent_text
 cargo test --release --test parallel               # synthesize_chunks vs synthesize_text, bit-identical
@@ -252,7 +347,9 @@ make check                                        # lint + release tests on Meta
 Set `SILERO_REQUIRE_GOLDEN=1` to fail instead of skipping when the model is missing, and to make a debug build fail instead of skipping the golden test. Golden tests run on the default device (Metal on macOS); `--no-default-features` pins the CPU path; `--features accelerate` runs the CPU path through Apple's BLAS. Compare the runs before changing tolerances. The golden test files are gated with `#![cfg(feature = "test-util")]`; the repository enables the feature through its self dev-dependency, while a published crate lets Cargo drop that path-only dependency, so use `--features test-util` there.
 
 Golden tests compare token IDs exactly, per-stage tensors within 1e-4…5e-3 (shapes must
-match) and audio within 5e-3. On Metal, `backbone` uses 5e-3 (measured 3.7e-3) and `mag`
+match) and audio within 5e-3. The v4_ua end-to-end test uses 1e-2 because the 2.3e-3
+acoustic-mel difference is amplified by the HiFi-GAN; its vocoder with the golden mel
+stays at 1.4e-5. On Metal, `backbone` uses 5e-3 (measured 3.7e-3) and `mag`
 2.5e-2 (measured 1.7e-2) because f32 GEMMs accumulate in a different order; all other
 bounds, including audio at 5e-3, are shared. The Accelerate/MKL CPU path uses a
 `backbone` bound of 2e-3 (measured 1.43e-3) for the same reason; the CIS goldens
@@ -276,7 +373,9 @@ strings. `chunks_match_python` is a regression snapshot of
 ## Performance
 
 Apple M1 (8 Cores, 16 GiB), macOS 27.2.1, rustc 1.100.0, candle 0.11.1, `--release`, Stimme `baya`.
-`MAX_PARALLEL_CHUNKS` ist 8; die Chunks laufen auf CPU und Metal parallel.
+`MAX_PARALLEL_CHUNKS` ist 8 für v5; v4_ua nutzt 4, weil die Kernel-11-Convs viel
+`im2col`-Scratch brauchen (Entwicklungsmessung 1,73 GiB bei 8, 0,84 GiB bei 2; aktueller 4-Thread-Default 1,17–1,20 GiB, Median 1,19 GiB, Rohdaten `v4.rss`).
+Die Chunks laufen auf CPU und Metal parallel.
 
 Gemessen am 2026-11-16 auf dem Endstand (Median aus 55 Läufen (Laden: 45), 5 Runden, je 2 Aufwärmläufe),
 ohne `stress_dict.tsv`. Eingaben: kurz = 32 Zeichen (2,14 s Audio), lang = 305 Zeichen, ein Chunk
@@ -303,6 +402,8 @@ gemessenen Läufe (Standard 11, je Eingabe zwei Aufwärmläufe davor), `MODEL` d
 (Standard `models/silero-v5-ru` im Repo) und `VOICE` die Stimme (Standard `baya`).
 `SILERO_LANG=uk` schaltet auf den ukrainischen Pfad: Standardmodell
 `models/silero-v5-cis-base-nostress`, Stimme `ukr_igor`, `tests/corpus_uk.txt`.
+`SILERO_LANG=v4` nimmt `models/silero-v4-ua` mit Stimme `mykyta` und demselben
+ukrainischen Corpus.
 Die Zahlen der Stände A, B und C stammen aus je einem
 Build desselben Programms gegen den jeweiligen Commit; das Programm im Baum misst nur den
 aktuellen Stand.
@@ -371,11 +472,16 @@ russischen oben vergleichbar.
 ## WebAssembly
 
 `wasm/` is a separate workspace with a `wasm-bindgen` bridge for the Ukrainian
-`v5_cis_base_nostress` export. It reads `config.json`, `acoustic.safetensors`,
-`istft_window.safetensors`, `accentor.safetensors` and `ngrams.txt` from byte
-buffers through `Silero::load_uk_from_parts`, splits the text with
-`split_chunks`, and synthesizes one chunk per `next_chunk` call so a worker can
-yield between chunks.
+`v5_cis_base_nostress` and `v4_ua` exports. It reads the model files from byte
+buffers through `Silero::load_uk_from_parts` (v5) and
+`Silero::load_v4_ua_from_parts` (v4), splits the text with `split_chunks`, and
+synthesizes one chunk per `next_chunk` call so a worker can yield between
+chunks.
+
+For v5, the constructor takes config, acoustic, `istft_window.safetensors`,
+`accentor.safetensors` and `ngrams.txt`. For v4, use the static
+`UkSilero.loadV4(config, acoustic)` helper; it loads `config.json` and
+`acoustic.safetensors` directly. The constructor rejects v4 packages.
 
 ```sh
 cargo build --manifest-path wasm/Cargo.toml \
@@ -399,8 +505,11 @@ upstream sources and the components that use a different license.
 |---|---|---|
 | Rust crate, CLI, tests, examples, bench, docs | CC BY-NC-SA 4.0 | [`LICENSE`](LICENSE) |
 | `v5_ru`, `v5_cis_ext`, `v5_6_ru` weights | CC BY-NC-SA 4.0 | not distributed; see [`NOTICE`](NOTICE) |
+| `v4_ua` weights | CC BY-NC | not distributed; see [`NOTICE`](NOTICE) |
+| `mykyta_v2` weights | CC BY-NC | not distributed; see [`NOTICE`](NOTICE) |
 | `v5_cis_base_nostress` weights | MIT | [`legal/MIT-silero-cis.txt`](legal/MIT-silero-cis.txt) |
 | Ukrainian accentor port (`silero-stress`) | MIT | [`legal/MIT-silero-stress.txt`](legal/MIT-silero-stress.txt) |
+| optional Piper voice `uk_UA-tetiana-high` (not in the repo) | Apache-2.0 | [`legal/Apache-2.0.txt`](legal/Apache-2.0.txt) |
 | `tests/data/stress_hard*.json`, results, `tests/corpus_uk.txt` | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
 | optional `stress_dict.tsv` (not in the repo) | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
 

@@ -1,0 +1,123 @@
+//! Textlängen-Grenzen für den `mykyta_v2`-Port: ein sehr kurzer und ein langer
+//! einzelner Chunk müssen endlich und auf 600.000 Samples begrenzt bleiben;
+//! `synthesize_text` muss exakt der Aneinanderreihung von `synthesize_chunks`
+//! entsprechen.
+//!
+//! Braucht `models/mykyta-v2` (nicht eingecheckt); ohne Modell wird übersprungen.
+#![cfg(feature = "test-util")]
+
+use std::io::Write;
+use std::path::Path;
+
+use candle_core::Device;
+use silero_v5_candle::{SAMPLE_RATE, Silero};
+
+const VOICE: &str = "mykyta";
+/// Obergrenze des Decoders: 1000 Frames × 600 Samples bei 48 kHz.
+const MAX_SAMPLES: usize = 600_000;
+/// Zwei Sätze mit zusammen über 400 Codepoints, also mehrere Chunks.
+const FIRST: &str = "Улітку ми часто ходили до річки, ловили рибу, варили кашу на вогні й \
+                     слухали, як шумить ліс, а ввечері поверталися додому стежкою через \
+                     поле, де цвіли волошки. Ми слухали, як співають птахи, і дивилися, \
+                     як сідає сонце.";
+const SECOND: &str = "Узимку ми сиділи вдома, пили гарячий чай, читали книжки й згадували \
+                      теплі дні, проведені разом, а за вікном тихо падав сніг і вкривав старі \
+                      дерева. Ми говорили про все на світі й не хотіли спати.";
+
+fn skip(reason: &str) {
+    let _ = writeln!(std::io::stderr(), "SKIP: {reason}");
+}
+
+fn require_golden() -> bool {
+    std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some()
+}
+
+/// Lädt das Modell auf der CPU; `None`, wenn Modell oder Release-Build fehlen.
+fn load_model() -> Option<Silero> {
+    if cfg!(debug_assertions) {
+        assert!(
+            !require_golden(),
+            "SILERO_REQUIRE_GOLDEN gesetzt, aber die Tests brauchen --release"
+        );
+        skip("mykyta_v2-Längentests brauchen --release");
+        return None;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2");
+    if !dir.join("acoustic.safetensors").is_file() {
+        assert!(
+            !require_golden(),
+            "SILERO_REQUIRE_GOLDEN gesetzt, aber {} fehlt",
+            dir.display()
+        );
+        skip(&format!("{} fehlt", dir.display()));
+        return None;
+    }
+    Some(Silero::load_with_device(&dir, &Device::Cpu).expect("mykyta_v2-Modell lädt"))
+}
+
+fn assert_bounded(label: &str, audio: &[f32]) {
+    assert!(!audio.is_empty(), "{label}: Audio ist leer");
+    assert!(
+        audio.iter().all(|sample| sample.is_finite()),
+        "{label}: Audio enthält nicht-endliche Samples"
+    );
+    assert!(
+        audio.len() <= MAX_SAMPLES,
+        "{label}: {} Samples > {MAX_SAMPLES}",
+        audio.len()
+    );
+    let seconds = audio.len() as f64 / f64::from(SAMPLE_RATE);
+    eprintln!("{label}: {} Samples = {seconds:.2} s", audio.len());
+}
+
+#[test]
+fn very_short_text_stays_bounded() {
+    let Some(model) = load_model() else {
+        return;
+    };
+    let audio = model.synthesize("Я.", VOICE).expect("Synthese");
+    assert_bounded("kurz (Я.)", &audio);
+}
+
+#[test]
+fn long_single_chunk_stays_bounded() {
+    let Some(model) = load_model() else {
+        return;
+    };
+    // 168 Codepoints: über der 140-Zeichen-Warnschwelle, aber ein einzelner Chunk.
+    let text = "Я люблю носити воду. ".repeat(8);
+    let audio = model.synthesize(&text, VOICE).expect("Synthese");
+    assert_bounded("lang (168 Zeichen)", &audio);
+}
+
+#[test]
+fn text_equals_sequential_chunks() {
+    let Some(model) = load_model() else {
+        return;
+    };
+    let text = format!("{FIRST} {SECOND}");
+    let parts: Vec<Vec<f32>> = model
+        .synthesize_chunks(&text, VOICE)
+        .collect::<Result<_, _>>()
+        .expect("Chunks synthetisieren");
+    assert!(
+        parts.len() > 1,
+        "Text muss mehrere Chunks ergeben, waren {}",
+        parts.len()
+    );
+    let sequential = parts.concat();
+
+    let combined = model
+        .synthesize_text(&text, VOICE)
+        .expect("synthesize_text");
+    assert_eq!(combined.len(), sequential.len(), "Audio-Länge");
+    // Jeder Chunk rechnet unabhängig mit derselben festen Dropout-Maske; der
+    // Rayon-Pool sammelt die Ergebnisse in Eingabereihenfolge ein. Bitgleiche
+    // Ausgabe ist damit die schärfste Prüfung der Chunk-Grenzen.
+    let differing = combined
+        .iter()
+        .zip(&sequential)
+        .filter(|(a, b)| a.to_bits() != b.to_bits())
+        .count();
+    assert_eq!(differing, 0, "{differing} Samples weichen bitweise ab");
+}

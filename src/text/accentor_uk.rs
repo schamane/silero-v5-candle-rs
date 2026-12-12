@@ -168,7 +168,7 @@ impl UkrainianAccentor {
 /// Portierung von `re.split(r'([\s.,!?;:<>=()/\\]+)', sentence)` und der
 /// Bindestrich-Aufteilung. Leere Trenner werden nicht erzeugt; sie ändern die
 /// Ausgabe nicht.
-fn tokenize(sentence: &[char]) -> Vec<Token> {
+pub(crate) fn tokenize(sentence: &[char]) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut start = 0;
     let mut index = 0;

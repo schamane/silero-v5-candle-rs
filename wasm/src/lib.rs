@@ -1,4 +1,4 @@
-//! Browser bridge for the Ukrainian `v5_cis_base_nostress` export.
+//! Browser bridge for the Ukrainian `v5_cis_base_nostress` and `v4_ua` exports.
 //!
 //! License: CC BY-NC-SA 4.0; see `../LICENSE` and `../NOTICE`.
 //!
@@ -18,7 +18,10 @@ pub struct UkSilero {
 
 #[wasm_bindgen]
 impl UkSilero {
-    /// Loads the Ukrainian CIS base model from the exported files.
+    /// Loads a Ukrainian export from the exported files.
+    ///
+    /// For `v5_cis_base_nostress`, pass config, acoustic, ISTFT window, accentor
+    /// and ngrams. For `v4_ua`, use [`UkSilero::load_v4`] instead.
     #[wasm_bindgen(constructor)]
     pub fn new(
         config_json: String,
@@ -30,12 +33,25 @@ impl UkSilero {
         let model =
             Silero::load_uk_from_parts(&config_json, acoustic, &istft_window, &accentor, &ngrams)
                 .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        Ok(Self {
+        Ok(Self::from_model(model))
+    }
+
+    /// Loads a dedicated `v4_ua` export from `config.json` and
+    /// `acoustic.safetensors`.
+    #[wasm_bindgen(js_name = loadV4)]
+    pub fn load_v4(config_json: String, acoustic: Vec<u8>) -> Result<UkSilero, JsValue> {
+        let model = Silero::load_v4_ua_from_parts(&config_json, acoustic)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self::from_model(model))
+    }
+
+    fn from_model(model: Silero) -> Self {
+        Self {
             model,
             chunks: Vec::new(),
             chunk_index: 0,
             voice: String::new(),
-        })
+        }
     }
 
     /// Output sample rate; the player creates one AudioBuffer per chunk.
