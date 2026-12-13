@@ -42,15 +42,19 @@ laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
 - Wörterbuch: Ein optionales `stress_dict.tsv` im Modellverzeichnis wird vor
   dem mykyta_v2-Textfrontend angewendet; explizite `+`-Marken gewinnen.
   Erzeugen mit
-  `uv run scripts/export_stress_dict.py --lang uk /tmp/uk.gz   models/mykyta-v2/stress_dict.tsv`. Für
-  einen bereits geladenen Port hängt `Silero::with_ukrainian_dictionary` ein
-  TSV an. Tests: `mykyta_v2_file_dictionary_is_loaded_automatically` (nur wenn
-  die Datei existiert) und `mykyta_v2_attached_dictionary_stresses_known_words`.
+  `uv run scripts/export_stress_dict.py --lang uk /tmp/uk.gz \
+  models/mykyta-v2/stress_dict.tsv`. Für einen bereits geladenen Port hängt
+  `Silero::with_ukrainian_dictionary` ein TSV an. Vier Kontextregeln in
+  `src/text/homographs_uk.rs` lösen die Homographen `замок`, `мука`, `слова`
+  und `книжки` nur bei eindeutigen Signalwörtern; sonst gilt die
+  Wörterbuchlesart. Tests: `mykyta_v2_file_dictionary_is_loaded_automatically`
+  (nur wenn die Datei existiert) und
+  `mykyta_v2_attached_dictionary_stresses_known_words`.
 - Tests: `cargo test --release --test golden_mykyta_v2` → 4 bestanden
   (Golden-Diff 0,000107; Metal max. 1,06e-4; Wörterbuch).
   `cargo test --release --test mykyta_lengths` → 3 bestanden in 9,7 s.
-- UK-Hard-Suite mit Wörterbuch: **53/60** (ohne Wörterbuch 45/60);
-  `tests/stress_hard.rs::mykyta_hard_suite_keeps_53_of_60_with_dictionary`.
+- UK-Hard-Suite mit Wörterbuch: **57/60** (ohne Wörterbuch 45/60);
+  `tests/stress_hard.rs::mykyta_hard_suite_keeps_57_of_60_with_dictionary`.
 - WASM ist bewusst kein Ziel: Das Paket ist ~130 MiB, und es gibt kein
   `loadV2`/`load_mykyta_v2_from_parts`. Unterstützter Pfad ist die native CPU.
 
@@ -160,4 +164,4 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
 
 1. Regressionslauf `make check` inkl. v5/v4-Goldens.
 2. Der Kontext-Homograph-Layer bleibt modellseitig offen; das Wörterbuch
-   erreicht 53/60 und ist der aktuelle Rust-Stand.
+   erreicht 57/60 und ist der aktuelle Rust-Stand.

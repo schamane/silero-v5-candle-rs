@@ -144,14 +144,18 @@ impl StressDictionary {
     /// vorhandenen `+`-Marke werden nicht angefasst. Der Aufrufer führt den Text
     /// danach durch das v4-Textfrontend.
     pub(crate) fn accent_uk(&self, sentence: &[char]) -> Vec<char> {
+        let tokens = tokenize_uk(sentence);
         let mut output = Vec::with_capacity(sentence.len());
-        for token in tokenize_uk(sentence) {
+        for (index, token) in tokens.iter().enumerate() {
             if !token.process || token.clean.contains(&'+') {
-                output.extend(token.raw);
+                output.extend(&token.raw);
                 continue;
             }
-            let Some(position) = self.stress(&lookup_key(&token.clean)) else {
-                output.extend(token.raw);
+            let lookup = lookup_key(&token.clean);
+            let Some(position) = crate::text::homographs_uk::override_position(&tokens, index)
+                .or_else(|| self.stress(&lookup))
+            else {
+                output.extend(&token.raw);
                 continue;
             };
             let at = position.min(token.raw.len());
@@ -223,6 +227,37 @@ mod tests {
         let text: Vec<char> = "пуху-пір’я та пірʼя".chars().collect();
         let got: String = dictionary.accent_uk(&text).into_iter().collect();
         assert_eq!(got, "п+уху-п+ір’я та п+ірʼя");
+    }
+
+    #[test]
+    fn ukrainian_homographs_use_context_and_keep_dictionary_defaults() {
+        let dictionary = parsed_uk("замок\t4\nкнижки\t3\nмука\t2\nслова\t3\n");
+        let text: Vec<char> = concat!(
+            "Старовинний замок, навісний замок, ",
+            "пшенична мука, гірка мука, ",
+            "його слова звучали, немає слова, ",
+            "ці книжки, обкладинка книжки."
+        )
+        .chars()
+        .collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(
+            got,
+            concat!(
+                "Старовинний з+амок, навісний зам+ок, ",
+                "пшенична мук+а, гірка м+ука, ",
+                "його слов+а звучали, немає сл+ова, ",
+                "ці книжк+и, обкладинка кн+ижки."
+            )
+        );
+    }
+
+    #[test]
+    fn ukrainian_homographs_work_without_a_dictionary_entry_and_respect_explicit_marks() {
+        let dictionary = parsed_uk("замок\t4\n");
+        let text: Vec<char> = "ці книжки, старовинний з+амок".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "ці книжк+и, старовинний з+амок");
     }
 
     #[test]

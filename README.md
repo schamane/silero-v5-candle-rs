@@ -275,7 +275,9 @@ like for v4_ua; explicit `+` marks win. Generate it with
 `scripts/export_stress_dict.py --lang uk ... models/mykyta-v2/stress_dict.tsv`
 or attach it to an already loaded model with
 `Silero::with_ukrainian_dictionary`. Mit dem generierten Wörterbuch erreicht
-die UK-Hard-Suite **53/60** statt 45/60. Details:
+die UK-Hard-Suite **57/60** statt 45/60. Vier Kontextregeln in
+`src/text/homographs_uk.rs` entscheiden `замок`, `мука`, `слова` und `книжки`
+nur bei eindeutigen Signalwörtern; sonst bleibt die Wörterbuchlesart. Details:
 [`docs/mykyta-v2-port.md`](docs/mykyta-v2-port.md).
 
 ### Ukrainian listening test

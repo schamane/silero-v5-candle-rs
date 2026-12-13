@@ -226,7 +226,7 @@ dropout in inference; the Rust port uses a fixed xorshift64* mask sequence
 `tests/mykyta_lengths.rs` covers the frame cap. An optional `stress_dict.tsv`
 is loaded before the mykyta_v2 text frontend (or attached with
 `Silero::with_ukrainian_dictionary`); explicit `+` marks win. With the
-dictionary the UK hard suite reaches 53/60 instead of 45/60. WASM is a documented non-goal
+dictionary plus four context rules in `src/text/homographs_uk.rs` the UK hard suite reaches 57/60 instead of 45/60. WASM is a documented non-goal
 (~130 MiB, no `loadV2`); licence/attribution is in `NOTICE`, `legal/` and README.
 E1–E8 are documented in `docs/akanye-experimente.md`.
 

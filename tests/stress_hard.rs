@@ -146,12 +146,12 @@ fn uk_hard_suite_keeps_45_of_60() {
 }
 
 #[test]
-fn mykyta_hard_suite_keeps_53_of_60_with_dictionary() {
+fn mykyta_hard_suite_keeps_57_of_60_with_dictionary() {
     run(
         "models/mykyta-v2",
         "stress_hard60_uk.json",
         "mykyta",
-        53,
+        57,
         true,
     );
 }
