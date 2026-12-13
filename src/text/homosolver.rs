@@ -152,30 +152,56 @@ impl HomoSolver {
         Ok(result)
     }
 
-    /// Kontextregel für das lokative `двери`: nach `в`/`на`/`о`/`при` ist die
-    /// Endbetonung `двер+и` orthoepisch die Form des Präpositivs; `дв+ери` gilt in
-    /// Genitiv/Dativ. Der Homograph-Klassifikator sieht das Präpositionswort nicht
-    /// zuverlässig, deshalb entscheidet hier die Präposition.
+    /// Kontextregeln für Homographen, deren Klassifikator das entscheidende
+    /// Nachbarwort nicht zuverlässig sieht.
+    ///
+    /// - `двери`: nach `в`/`на`/`о`/`при` ist die Endbetonung `двер+и`
+    ///   orthoepisch die Form des Präpositivs; `дв+ери` gilt in Genitiv/Dativ.
+    /// - `права`: nach einer Kopula (`был`, `была`, `было`, `были`) ist die
+    ///   Kurzform des Adjektivs `прав+а` gemeint, nicht das Nomen `пр+ава`.
+    /// - `стены`: vor einer Kopula innerhalb der nächsten drei Wörter ist der
+    ///   Nominativ Plural `ст+ены` gemeint, nicht der Genitiv Singular `стен+ы`.
     fn context_override(&self, sentence: &[char], found: &Found) -> Option<u32> {
         let key = found.word.iter().collect::<String>().to_lowercase();
-        if key != "двери" {
-            return None;
+        match key.as_str() {
+            "двери" => {
+                let previous = previous_word(sentence, found.start)?;
+                let previous = lower_word(&previous);
+                if matches!(
+                    previous.as_str(),
+                    "в" | "во" | "на" | "о" | "об" | "обо" | "при"
+                ) {
+                    self.variant_index("двери", "двер+и")
+                } else {
+                    None
+                }
+            }
+            "права" => {
+                let context = previous_words(sentence, found.start, 2);
+                if context.iter().any(|word| is_copula(word)) {
+                    self.variant_index("права", "прав+а")
+                } else {
+                    None
+                }
+            }
+            "стены" => {
+                let context = next_words(sentence, found.end, 3);
+                if context.iter().any(|word| is_copula(word)) {
+                    self.variant_index("стены", "ст+ены")
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
-        let previous = previous_word(sentence, found.start)?;
-        let previous: String = previous
-            .iter()
-            .map(|ch| ch.to_lowercase().next().unwrap_or(*ch))
-            .collect();
-        if !matches!(
-            previous.as_str(),
-            "в" | "во" | "на" | "о" | "об" | "обо" | "при"
-        ) {
-            return None;
-        }
+    }
+
+    /// Index der Variante `variant` im sortierten Wörterbucheintrag `key`.
+    fn variant_index(&self, key: &str, variant: &str) -> Option<u32> {
         self.homodict
-            .get("двери")?
+            .get(key)?
             .iter()
-            .position(|variant| variant == "двер+и")
+            .position(|candidate| candidate == variant)
             .and_then(|index| u32::try_from(index).ok())
     }
 
@@ -427,9 +453,9 @@ fn splice_replacement(
     }
 }
 
-/// Das Wort direkt vor `start`, ohne dazwischenliegende Leerzeichen; `None`, wenn
-/// ein Satzzeichen oder der Satzanfang davor liegt.
-fn previous_word(sentence: &[char], start: usize) -> Option<Vec<char>> {
+/// Das Wort direkt vor `start` mit seinem Startindex; `None`, wenn ein
+/// Satzzeichen oder der Satzanfang davor liegt.
+fn previous_word_span(sentence: &[char], start: usize) -> Option<(usize, Vec<char>)> {
     let mut end = start;
     while end > 0 && sentence[end - 1].is_whitespace() {
         end -= 1;
@@ -438,7 +464,58 @@ fn previous_word(sentence: &[char], start: usize) -> Option<Vec<char>> {
     while begin > 0 && is_pattern_char(sentence[begin - 1]) {
         begin -= 1;
     }
-    (begin < end).then(|| sentence[begin..end].to_vec())
+    (begin < end).then(|| (begin, sentence[begin..end].to_vec()))
+}
+
+/// Das Wort direkt vor `start`, ohne dazwischenliegende Leerzeichen.
+fn previous_word(sentence: &[char], start: usize) -> Option<Vec<char>> {
+    previous_word_span(sentence, start).map(|(_, word)| word)
+}
+
+/// Bis zu `count` Wörter vor `start`, entfernteste zuletzt.
+fn previous_words(sentence: &[char], start: usize, count: usize) -> Vec<String> {
+    let mut cursor = start;
+    let mut words = Vec::with_capacity(count);
+    for _ in 0..count {
+        let Some((begin, word)) = previous_word_span(sentence, cursor) else {
+            break;
+        };
+        words.push(lower_word(&word));
+        cursor = begin;
+    }
+    words
+}
+
+/// Bis zu `count` Wörter nach `end`, nächstes zuerst.
+fn next_words(sentence: &[char], end: usize, count: usize) -> Vec<String> {
+    let mut cursor = end;
+    let mut words = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut begin = cursor;
+        while begin < sentence.len() && sentence[begin].is_whitespace() {
+            begin += 1;
+        }
+        let mut word_end = begin;
+        while word_end < sentence.len() && is_pattern_char(sentence[word_end]) {
+            word_end += 1;
+        }
+        if begin == word_end {
+            break;
+        }
+        words.push(lower_word(&sentence[begin..word_end]));
+        cursor = word_end;
+    }
+    words
+}
+
+fn lower_word(word: &[char]) -> String {
+    word.iter()
+        .map(|ch| ch.to_lowercase().next().unwrap_or(*ch))
+        .collect()
+}
+
+fn is_copula(word: &str) -> bool {
+    matches!(word, "был" | "была" | "было" | "были")
 }
 
 fn build_marked(sentence: &[char], found: &Found) -> Vec<char> {
@@ -544,6 +621,50 @@ mod tests {
                 "Zeile {row}: Batch {} vs. Einzel {} (Δ {diff})",
                 batched[row],
                 single[0]
+            );
+        }
+    }
+
+    #[test]
+    fn russian_context_homographs_select_copula_reading() {
+        let Some(solver) = load_solver() else {
+            return;
+        };
+        for (text, word, expected) in [
+            ("Она была совершенно права в этом споре.", "права", "прав+а"),
+            ("Стены старого дома были белыми.", "стены", "ст+ены"),
+        ] {
+            let sentence: Vec<char> = text.chars().collect();
+            let found = solver
+                .find_matches(&sentence)
+                .into_iter()
+                .find(|found| lower_word(&found.word) == word)
+                .expect("Homograph im Satz");
+            let index = solver
+                .context_override(&sentence, &found)
+                .expect("Kontextregel greift");
+            assert_eq!(solver.homodict[word][index as usize], expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn russian_context_homographs_keep_the_classifier_without_copula() {
+        let Some(solver) = load_solver() else {
+            return;
+        };
+        for (text, word) in [
+            ("Она получила права в этом году.", "права"),
+            ("Стены старого дома стоят.", "стены"),
+        ] {
+            let sentence: Vec<char> = text.chars().collect();
+            let found = solver
+                .find_matches(&sentence)
+                .into_iter()
+                .find(|found| lower_word(&found.word) == word)
+                .expect("Homograph im Satz");
+            assert!(
+                solver.context_override(&sentence, &found).is_none(),
+                "{text:?} darf nicht überschrieben werden"
             );
         }
     }

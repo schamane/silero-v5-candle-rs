@@ -150,7 +150,7 @@ Effort: 0.5–1 day. Files: `src/text/accentor_uk.rs`, tests.
 - Port the BERT homograph solver only if the rule table is insufficient; it is
   large for WASM and the UK path currently has no BERT.
 
-Acceptance: at least 58/60 on the hard suite; no false positives on the normal
+Acceptance: 60/60 on the Russian hard suite; no false positives on the normal
 corpus; rules covered by tests.
 
 Effort: 1–2 days.

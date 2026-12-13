@@ -116,9 +116,9 @@ package's classifier is insufficient: `на двери` uses the prepositional
 
 A separate 60-sentence hard-case suite (mobile stress, short forms, `-ся`,
 compounds, homographs, clitics) lives in `tests/data/stress_hard60.json` and scores
-58/60 with the dictionary. The two remaining failures are context homographs
-(`права` after a copula, plural `стены` before `были`); they are tracked as A-148 in
-`SPEC-STE.md`. A separate Ukrainian hard-case suite
+60/60 with the dictionary. Context rules decide `двер+и` after a preposition,
+`прав+а` after a copula and plural `ст+ены` before a copula. A separate Ukrainian
+hard-case suite
 (`tests/data/stress_hard60_uk.json`, voice `ukr_igor`, 15 categories) scores 45/60;
 it exposes the missing dictionary/homograph layer of the Ukrainian n-gram accentor
 (A-149).

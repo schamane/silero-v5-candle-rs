@@ -124,12 +124,12 @@ fn run(dir: &str, name: &str, voice: &str, minimum: usize, needs_dict: bool) {
 }
 
 #[test]
-fn ru_hard_suite_keeps_58_of_60() {
+fn ru_hard_suite_keeps_60_of_60() {
     run(
         "models/silero-v5-ru",
         "stress_hard60.json",
         "baya",
-        58,
+        60,
         true,
     );
 }

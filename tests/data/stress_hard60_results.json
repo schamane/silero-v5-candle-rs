@@ -1,7 +1,7 @@
 {
   "cases": 60,
-  "passed": 58,
-  "accuracy": 0.9666666666666667,
+  "passed": 60,
+  "accuracy": 1.0,
   "categories": {
     "clitic": 3,
     "compound-loanword": 4,
@@ -21,29 +21,5 @@
     "short-participle": 4,
     "yo": 4
   },
-  "errors": [
-    {
-      "id": "h20",
-      "target": "права",
-      "expected": [
-        "прав+а"
-      ],
-      "got": [
-        "пр+ава",
-        "в"
-      ],
-      "line": "он+а был+а соверш+енно пр+ава в +этом сп+оре."
-    },
-    {
-      "id": "h30",
-      "target": "стены",
-      "expected": [
-        "ст+ены"
-      ],
-      "got": [
-        "стен+ы"
-      ],
-      "line": "стен+ы ст+арого д+ома б+ыли б+елыми."
-    }
-  ]
+  "errors": []
 }
