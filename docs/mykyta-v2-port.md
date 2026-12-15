@@ -1,6 +1,6 @@
 # mykyta_v2 Port (Ukrainisch, 48 kHz)
 
-Status: 2026-12-12. Entscheidung nach den Akanye-Experimenten: `mykyta_v2`
+Status: 2026-12-16. Entscheidung nach den Akanye-Experimenten: `mykyta_v2`
 gewinnt Timbre und Natürlichkeit (E5: 5/5), v4_ua ist zu synthetisch. Der
 48-kHz-Pfad ist portiert: Config/Textfrontend, Tacotron2 und HiFi-GAN/PQMF
 laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
@@ -29,12 +29,15 @@ laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
   liegt bei max. **0,000107** (1e-3-Toleranz).
 - E7-Hörtest: Seed 1 klingt am besten und kommt der Python-Referenz am
   nächsten; Seed 6 verliert das erste Wort. Seed 1 ist der Default.
-- CPU-Latenz: 1,88 s Audio in 0,40 s (RTF 0,216) auf dem M1; der
-  autoregressive Decoder ist erwartungsgemäß langsamer als v4/v5.
+- Latenz (Messtag 2026-12-15, `docs/messungen-familien.md`): warm CPU 0,45 s
+  (RTF 0,241) bzw. warm Metal 0,20 s (RTF 0,105) für den kurzen Text; lang
+  3,41 s CPU bzw. 1,46 s Metal, Corpus parallel 6,38 s CPU bzw. 6,35 s Metal.
+  Der erste Metal-Lauf in einem frischen Prozess bezahlt zusätzlich die
+  Shader-Kompilierung (3,41 s Laden + 3,96 s erste Synthese für 1,88 s Audio),
+  deshalb bleibt `DeviceChoice::Auto` für `mykyta_v2` auf der CPU; explizites
+  `metal` nutzt den warmen GPU-Pfad.
 - Metal: funktioniert; der Smoke-Test `mykyta_v2_metal_matches_cpu` vergleicht
-  CPU und Metal und liegt aktuell bei max. **1,06e-4** (90.000 Samples). Der
-  Metal-Pfad ist langsamer als die CPU, deshalb bleibt `DeviceChoice::Auto` für
-  `mykyta_v2` auf der CPU; explizites `metal` wird respektiert.
+  CPU und Metal und liegt aktuell bei max. **1,06e-4** (90.000 Samples).
 - Längen: `tests/mykyta_lengths.rs` prüft `Я.` (22.800 Samples), einen einzelnen
   Chunk mit 168 Zeichen (565.800 Samples, Deckel 600.000) und die bitgleiche
   Übereinstimmung von `synthesize_text` mit der Aneinanderreihung von
@@ -53,10 +56,15 @@ laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
 - Tests: `cargo test --release --test golden_mykyta_v2` → 4 bestanden
   (Golden-Diff 0,000107; Metal max. 1,06e-4; Wörterbuch).
   `cargo test --release --test mykyta_lengths` → 3 bestanden in 9,7 s.
-- UK-Hard-Suite mit Wörterbuch: **57/60** (ohne Wörterbuch 45/60);
-  `tests/stress_hard.rs::mykyta_hard_suite_keeps_57_of_60_with_dictionary`.
-- WASM ist bewusst kein Ziel: Das Paket ist ~130 MiB, und es gibt kein
-  `loadV2`/`load_mykyta_v2_from_parts`. Unterstützter Pfad ist die native CPU.
+- UK-Hard-Suite mit Wörterbuch: **60/60** (ohne Wörterbuch 46/60);
+  `tests/stress_hard.rs::mykyta_hard_suite_keeps_60_of_60_with_dictionary`.
+  Der Fall `автобус` akzeptiert zusätzlich die Wiktionary-Variante `авт+обус`.
+  `Silero::accent_text` liefert für `mykyta_v2` quellnahen kleingeschriebenen
+  Text mit Apostrophen und Satzzeichen; die Synthese filtert weiterhin auf das
+  Modellalphabet.
+- WASM/In-Memory: `Silero::load_mykyta_v2_from_parts` (plus `_with_device`)
+  sowie `UkSilero.loadV2` / `loadV2WithDictionary`; das Paket bleibt mit
+  ~130 MiB groß, weshalb die native CPU der Standardpfad bleibt.
 
 ### Dropout und Länge
 
@@ -144,14 +152,16 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
 7. **Tests**: Textfrontend, Config, Tacotron2-Formen, Vocoder-Formen, ein
    End-to-End-Audio-Test gegen eine deterministische Python-Referenz oder
    Listening.
-8. **WASM/Größe**: bewusst kein Ziel. 130 MiB Paketgröße und fehlendes
-   `loadV2`/`load_mykyta_v2_from_parts` machen den Browserpfad unrealistisch;
-   unterstützt wird die native CPU (Metal optional).
+8. **WASM/Größe**: `loadV2`/`loadV2WithDictionary` und
+   `Silero::load_mykyta_v2_from_parts` sind vorhanden; wegen der 130 MiB
+   Paketgröße bleibt die native CPU der Standardpfad (Metal optional).
 
 ## Risiken
 
-- Der autoregressive Decoder ist deutlich langsamer als v4/v5 (RTF 0,216 auf
-  dem M1); Metal ist noch langsamer. WASM ist kein Ziel.
+- Der autoregressive Decoder ist langsamer als v4/v5 (RTF 0,241 kurz auf CPU,
+  0,105 warm auf Metal); ein kalter Metal-Start kompiliert die Shader, deshalb
+  bleibt `DeviceChoice::Auto` auf der CPU. WASM ist über `loadV2` möglich, aber
+  wegen der Paketgröße kein Standardpfad.
 - Die Frame-Obergrenze `ids.len() * 25 / 4` ist eine Heuristik; kurze und lange
   Texte sind jetzt durch `tests/mykyta_lengths.rs` abgedeckt.
 - BatchNorm/LSTM-Numerik auf Metal weicht von der CPU ab; der Smoke-Test hält
@@ -162,6 +172,7 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
 
 ## Nächster Schritt
 
-1. Regressionslauf `make check` inkl. v5/v4-Goldens.
+1. Regressionslauf `make check` inkl. v5/v4/mykyta-Goldens.
 2. Der Kontext-Homograph-Layer bleibt modellseitig offen; das Wörterbuch
-   erreicht 57/60 und ist der aktuelle Rust-Stand.
+   erreicht 60/60 (inklusive akzeptierter Wiktionary-Variante) und ist der
+   aktuelle Rust-Stand.

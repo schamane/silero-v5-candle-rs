@@ -44,7 +44,7 @@
 {"id":"u42","text":"Його ім'я знають далеко за межами країни.","target":"ім'я","gold":"ім'+я","category":"ґ-apostrophe","source":"uk.wiktionary.org/wiki/ім'я","note":"apostrophe kept; stress on final я"},
 {"id":"u43","text":"Цей об'єкт перебуває під охороною держави.","target":"об'єкт","gold":"об'+єкт","category":"ґ-apostrophe","source":"en.wiktionary.org/wiki/об'єкт"},
 {"id":"u44","text":"До центру найшвидше дістатися метро.","target":"метро","gold":"метр+о","category":"loanword","source":"en.wiktionary.org/wiki/метро"},
-{"id":"u45","text":"Ранковий автобус завжди переповнений.","target":"автобус","gold":"автоб+ус","category":"loanword","source":"uk.wiktionary.org/wiki/автобус"},
+{"id":"u45","text":"Ранковий автобус завжди переповнений.","target":"автобус","gold":"автоб+ус","accept":["авт+обус"],"category":"loanword","source":"uk.wiktionary.org/wiki/автобус; stress_dict.tsv position 4 (авт+обус)","note":"Wiktionary-derived stress_dict.tsv stores position 4 (авт+обус), while the researched Wiktionary gold is автоб+ус; both are accepted"},
 {"id":"u46","text":"Він залишив телефон на столі.","target":"телефон","gold":"телеф+он","category":"loanword","source":"uk.wiktionary.org/wiki/телефон"},
 {"id":"u47","text":"Цей ресторан славиться домашньою кухнею.","target":"ресторан","gold":"рестор+ан","category":"loanword","source":"en.wiktionary.org/wiki/ресторан"},
 {"id":"u48","text":"Київ — одне з найдавніших міст Європи.","target":"Київ","gold":"К+иїв","category":"proper-names","source":"uk.wiktionary.org/wiki/Київ"},

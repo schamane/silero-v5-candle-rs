@@ -47,21 +47,6 @@ def cache_path() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "silero" / "v5_cis_ext.pt"
 
 
-def find_model(explicit: str | None) -> Path:
-    if explicit:
-        return Path(explicit).expanduser()
-    env = os.environ.get("SILERO_CIS_EXT")
-    if env:
-        return Path(env).expanduser()
-    cached = cache_path()
-    if cached.is_file():
-        return cached
-    # Lokale Arbeitskopie aus früheren Export-Experimenten.
-    if Path("/tmp/v5_cis_ext.pt").is_file():
-        return Path("/tmp/v5_cis_ext.pt")
-    return cached
-
-
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -90,17 +75,36 @@ def download(url: str, target: Path) -> None:
 
 
 def ensure_model(explicit: str | None) -> Path:
-    path = find_model(explicit)
-    if not path.is_file():
-        if explicit:
+    explicit_path = explicit or os.environ.get("SILERO_CIS_EXT")
+    if explicit_path:
+        path = Path(explicit_path).expanduser()
+        if not path.is_file():
             raise SystemExit(f"Modelldatei fehlt: {path}")
-        download(MODEL_URL, path)
-    actual = sha256(path)
+        actual = sha256(path)
+        if actual != MODEL_SHA256:
+            raise SystemExit(
+                f"SHA-256 passt nicht: {path}\n  erwartet {MODEL_SHA256}\n  erhalten {actual}"
+            )
+        return path
+    # Cache und lokale Arbeitskopie nur verwenden, wenn der Hash stimmt; sonst
+    # eine frische Kopie in den Cache laden.
+    for candidate in (cache_path(), Path("/tmp/v5_cis_ext.pt")):
+        if candidate.is_file():
+            if sha256(candidate) == MODEL_SHA256:
+                return candidate
+            print(
+                f"warnung: {candidate} hat eine falsche SHA-256 und wird ignoriert",
+                file=sys.stderr,
+            )
+    cached = cache_path()
+    download(MODEL_URL, cached)
+    actual = sha256(cached)
     if actual != MODEL_SHA256:
+        cached.unlink(missing_ok=True)
         raise SystemExit(
-            f"SHA-256 passt nicht: {path}\n  erwartet {MODEL_SHA256}\n  erhalten {actual}"
+            f"SHA-256 passt nicht: {cached}\n  erwartet {MODEL_SHA256}\n  erhalten {actual}"
         )
-    return path
+    return cached
 
 
 def load_package(path: Path):

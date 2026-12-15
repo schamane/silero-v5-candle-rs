@@ -101,7 +101,8 @@ def run_pipeline(part, tsm, sentence: str, voice: str, classify_text, classify_s
         sequence, speaker_ids, mask, type_ids=type_ids, focus_mask=focus
     )
     coef = torch.unsqueeze(pitch_coefs[0], 0)
-    pitch = tsm.update_pitch_coef(raw_pitch, coef, speaker_ids)
+    # `update_pitch_coef` mutiert sein Argument; der Golden braucht den Rohwert.
+    pitch = tsm.update_pitch_coef(raw_pitch.clone(), coef, speaker_ids)
 
     tacotron = tsm.tacotron
     embedded = tacotron.embedding(sequence)

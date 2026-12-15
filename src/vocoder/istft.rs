@@ -248,6 +248,12 @@ impl Head {
                 *acc += value;
             }
         }
+        // Den Zwischenpuffer freigeben, bevor `finish` die Hülle und die
+        // Umlagerung der Samples anlegt: `frame_buf` ist `frames * win` groß
+        // (beim Modell rund viermal so groß wie `audio`) und wird hier nicht
+        // mehr gebraucht. Die Addition oben bleibt in Frame-Reihenfolge und
+        // unverändert, also bitgleich zum sequentiellen Lauf.
+        drop(frame_buf);
         self.finish(audio, frames)
     }
 
@@ -283,7 +289,7 @@ impl Head {
     }
 
     /// Hüllen-Division und Randschnitt nach der Überlappung.
-    fn finish(&self, audio: Vec<f32>, frames: usize) -> Result<Vec<f32>> {
+    fn finish(&self, mut audio: Vec<f32>, frames: usize) -> Result<Vec<f32>> {
         let out_len = audio.len();
         // Die Hülle hängt nur von der Frame-Zahl ab, nicht von den Bins: einmal pro Aufruf.
         let mut envelope = vec![0.0f32; out_len];
@@ -297,7 +303,20 @@ impl Head {
             }
         }
         let start = self.pad;
-        let end = out_len - self.pad;
+        // Bei der validierten Geometrie ist `out_len >= win > 2 * pad`; der
+        // checked-Subtraktionsschutz hält `finish` trotzdem für jeden Aufruf
+        // panikfrei.
+        let end = out_len.checked_sub(self.pad).ok_or_else(|| {
+            candle_core::Error::Msg(format!(
+                "ISTFT-Finish: Länge {out_len} kleiner als padding {}",
+                self.pad
+            ))
+        })?;
+        if start > end {
+            return Err(candle_core::Error::Msg(format!(
+                "ISTFT-Finish: Schnitt {start}..{end} bei Länge {out_len} ungültig"
+            )));
+        }
         // Prüfung vor der Schleife: sie wäre sonst ein Verzweigungs- und
         // Bounds-Check pro Sample und würde die Divisionsschleife bremsen.
         if let Some(offset) = envelope[start..end]
@@ -309,11 +328,19 @@ impl Head {
                 start + offset
             )));
         }
-        let mut samples = Vec::with_capacity(end - start);
-        for (value, divisor) in audio[start..end].iter().zip(&envelope[start..end]) {
-            samples.push(value / divisor);
+        // In-place dividieren und anschließend per `copy_within` nach vorne
+        // schieben: dieselbe f32-Division je Sample in derselben Reihenfolge,
+        // aber ohne zusätzliche `samples`-Allokation. `copy_within` ist ein
+        // überlappender `memmove` und allokiert nichts; `truncate` gibt den
+        // Rest frei. Damit bleibt während `finish` nur `audio` plus `envelope`
+        // (2 * out_len) statt zusätzlich noch `samples` (3 * out_len) leben.
+        for (value, divisor) in audio[start..end].iter_mut().zip(&envelope[start..end]) {
+            *value /= *divisor;
         }
-        Ok(samples)
+        drop(envelope);
+        audio.copy_within(start..end, 0);
+        audio.truncate(end - start);
+        Ok(audio)
     }
 }
 
@@ -415,6 +442,75 @@ mod tests {
                 "nicht bitgleich bei {frames} Frames"
             );
         }
+    }
+
+    #[test]
+    fn finish_trims_and_divides_exactly() {
+        let (n_fft, hop) = (2400usize, 600usize);
+        let window: Vec<f32> = (0..n_fft)
+            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n_fft as f32).cos())
+            .collect();
+        let vb = VarBuilder::zeros(DType::F32, &Device::Cpu);
+        let head = Head::load(vb, window, n_fft, hop, n_fft).expect("Head");
+        for frames in [1usize, 5, 33] {
+            let out_len = (frames - 1) * hop + n_fft;
+            let audio: Vec<f32> = (0..out_len)
+                .map(|i| (i as f32 * 0.37).sin() * 0.25)
+                .collect();
+            let mut envelope = vec![0.0f32; out_len];
+            for frame in 0..frames {
+                let offset = frame * hop;
+                for (slot, value) in envelope[offset..offset + n_fft]
+                    .iter_mut()
+                    .zip(&head.window_squared)
+                {
+                    *slot += value;
+                }
+            }
+            let want: Vec<f32> = audio[head.pad..out_len - head.pad]
+                .iter()
+                .zip(&envelope[head.pad..out_len - head.pad])
+                .map(|(value, divisor)| value / divisor)
+                .collect();
+            let got = head.finish(audio, frames).expect("finish");
+            assert_eq!(got.len(), want.len(), "Länge bei {frames} Frames");
+            assert!(
+                got.iter()
+                    .zip(&want)
+                    .all(|(g, w)| g.to_bits() == w.to_bits()),
+                "finish nicht bitgleich bei {frames} Frames"
+            );
+        }
+    }
+
+    #[test]
+    fn finish_rejects_zero_envelope() {
+        let vb = VarBuilder::zeros(DType::F32, &Device::Cpu);
+        let head = Head::load(vb, vec![0.0; 2400], 2400, 600, 2400).expect("Head");
+        let Err(error) = head.finish(vec![1.0; 2400], 1) else {
+            panic!("Nulldivisor in der Hülle wurde akzeptiert");
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("900"),
+            "Meldung ohne Sampleindex: {message}"
+        );
+    }
+
+    #[test]
+    fn empty_spectrum_yields_empty_audio() {
+        let vb = VarBuilder::zeros(DType::F32, &Device::Cpu);
+        let head = Head::load(vb, vec![1.0; 2400], 2400, 600, 2400).expect("Head");
+        let spectrum = SpectrumData {
+            data: Vec::new(),
+            frames: 0,
+        };
+        let got = head.overlap_add(&spectrum).expect("overlap_add");
+        assert!(
+            got.is_empty(),
+            "leeres Spektrum lieferte {} Samples",
+            got.len()
+        );
     }
 
     #[test]

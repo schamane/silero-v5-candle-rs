@@ -74,12 +74,9 @@ impl HomoSolver {
             model_type: bert_config.model_type.clone(),
         };
         let path = dir.join("homosolver.safetensors");
-        // SAFETY: Die Modelldateien in `dir` dürfen während des Mappings nicht geändert
-        // oder ersetzt werden. Sonst ist der Inhalt des gemappten Speichers undefiniert.
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(std::slice::from_ref(&path), DType::F32, device)
-                .map_err(|e| Error::model(path.display().to_string(), e))?
-        };
+        let weights = std::fs::read(&path).map_err(io_at(path.clone()))?;
+        let vb = VarBuilder::from_buffered_safetensors(weights, DType::F32, device)
+            .map_err(|e| Error::model(path.display().to_string(), e))?;
         let bert = BertModel::load(vb.pp("bert"), &config)
             .map_err(|e| Error::model(path.display().to_string(), e))?;
         let head_in = 2 * bert_config.hidden_size;
@@ -87,6 +84,7 @@ impl HomoSolver {
             .map_err(|e| Error::model(format!("{}: homo_clf.0", path.display()), e))?;
         let head1 = candle_nn::linear(HOMO_HEAD_HIDDEN, 1, vb.pp("homo_clf.3"))
             .map_err(|e| Error::model(format!("{}: homo_clf.3", path.display()), e))?;
+        drop(vb);
 
         let dict_path = dir.join("homodict.json");
         let dict_text = std::fs::read_to_string(&dict_path).map_err(io_at(dict_path))?;

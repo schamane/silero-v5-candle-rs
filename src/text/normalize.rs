@@ -202,30 +202,32 @@ pub fn split_chunks(text: &str, limit: usize) -> Vec<String> {
     let limit = limit.max(3);
     let mut chunks = Vec::new();
     for sentence in split_sentences(text) {
-        let mut sentence: Vec<char> = sentence.trim().chars().collect();
-        while sentence.len() > limit {
-            let mut cut = last_substring(&sentence, ", ", limit)
-                .max(last_substring(&sentence, "; ", limit))
-                .max(last_substring(&sentence, " — ", limit));
+        let chars: Vec<char> = sentence.trim().chars().collect();
+        let mut start = 0;
+        while chars.len() - start > limit {
+            let rest = &chars[start..];
+            let mut cut = last_substring(rest, &[',', ' '], limit)
+                .max(last_substring(rest, &[';', ' '], limit))
+                .max(last_substring(rest, &[' ', '—', ' '], limit));
             if cut < limit / 3 {
-                cut = last_substring(&sentence, " ", limit);
+                cut = last_substring(rest, &[' '], limit);
             }
             if cut < limit / 3 {
                 cut = limit;
             }
-            let head: String = sentence[..cut].iter().collect();
+            let head: String = rest[..cut].iter().collect();
             let head = head.trim();
             if !head.is_empty() {
                 chunks.push(head.to_string());
             }
             // Trennzeichen am Chunk-Anfang gehören zum Schnitt, nicht zum Rest.
-            let skip = sentence[cut..]
+            let skip = rest[cut..]
                 .iter()
                 .position(|ch| !matches!(ch, ' ' | ',' | ';'))
-                .unwrap_or(sentence.len() - cut);
-            sentence.drain(..cut + skip);
+                .unwrap_or(rest.len() - cut);
+            start += cut + skip;
         }
-        let tail: String = sentence.iter().collect();
+        let tail: String = chars[start..].iter().collect();
         let tail = tail.trim();
         if !tail.is_empty() {
             chunks.push(tail.to_string());
@@ -271,16 +273,13 @@ fn split_sentences(text: &str) -> Vec<String> {
 }
 
 /// Letzter Startindex von `needle` mit `start + needle.len() <= limit`.
-fn last_substring(chars: &[char], needle: &str, limit: usize) -> usize {
-    let needle: Vec<char> = needle.chars().collect();
+fn last_substring(chars: &[char], needle: &[char], limit: usize) -> usize {
     let mut found = 0;
-    if needle.is_empty() || chars.len() < needle.len() {
+    if needle.is_empty() || chars.len() < needle.len() || limit < needle.len() {
         return found;
     }
-    for start in 0..=chars.len() - needle.len() {
-        if start + needle.len() > limit {
-            break;
-        }
+    let max_start = (chars.len() - needle.len()).min(limit - needle.len());
+    for start in 0..=max_start {
         if chars[start..start + needle.len()] == needle[..] {
             found = start;
         }
@@ -337,6 +336,15 @@ mod tests {
             split_chunks("abcdef", 0),
             vec!["abc".to_string(), "def".to_string()]
         );
+    }
+
+    #[test]
+    fn long_unbroken_sentence_splits_at_the_limit() {
+        let text = "а".repeat(1000);
+        let chunks = split_chunks(&text, 400);
+        assert_eq!(chunks.len(), 3);
+        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= 400));
+        assert_eq!(chunks.concat(), text);
     }
 
     #[test]

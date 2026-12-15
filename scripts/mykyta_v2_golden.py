@@ -17,6 +17,7 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -32,6 +33,15 @@ TEXT = "Я любл+ю нос+ити в+оду."
 SEED = 1
 MAX_STEPS = 150
 MASK = (1 << 64) - 1
+EXPECTED_SHA256 = "75d7428b8f355412aa1b6811f4e9d866022208347cbddf0f12659f8c158e3c50"
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 class Rng:
@@ -60,7 +70,15 @@ def dropout(x: torch.Tensor, rng: Rng) -> torch.Tensor:
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: mykyta_v2_golden.py /path/to/v22_mykyta_48k.pt")
-    model = PackageImporter(sys.argv[1]).load_pickle("tts_models", "model")
+    package = Path(sys.argv[1]).expanduser()
+    if not package.is_file():
+        raise SystemExit(f"package missing: {package}")
+    digest = sha256(package)
+    if digest != EXPECTED_SHA256:
+        raise SystemExit(
+            f"SHA-256 mismatch:\n  expected {EXPECTED_SHA256}\n  got      {digest}"
+        )
+    model = PackageImporter(str(package)).load_pickle("tts_models", "model")
     sequence, _ = model.prepare_tts_model_input(TEXT, model.symbols)
     tacotron = model.model.tacotron
     decoder = tacotron.decoder

@@ -1,7 +1,19 @@
 # Ukrainian quality plan: voice, pronunciation, stress
 
-Status: 2026-12-09. Scope: the Ukrainian path (`v5_cis_base_nostress`, optional
+Status: 2026-12-16. Scope: the Ukrainian path (`v5_cis_base_nostress`, optional
 `v5_cis_ext`), native and WASM. The Russian path must not change behaviour.
+
+**Status 2026-12-16:** P1 WASM voice gating is implemented (`prepare` rejects
+voices without a matching accentor, `hasAccentorFor`/`voices` expose the query).
+P2/P4 dictionary and homograph layers now also cover the v5 Ukrainian accentor
+(`Silero::load` auto-loads `stress_dict.tsv`, `with_ukrainian_dictionary`
+attaches one), and the mykyta_v2 hard suite reaches 60/60. P3 is available as an
+opt-in: `StressOptions::skip_clitics` / `Silero::with_stress_options` (default
+`false` keeps Python goldens exact; `stress_single_vowel = false` is testable);
+listening still decides whether the player should enable it. The Piper female
+voice is available through both `scripts/piper_uk.sh` and `silero --engine piper`.
+WASM can load v5, v4_ua and mykyta_v2 (`new`, `loadUkWithDictionary`, `loadV4*`,
+`loadV2*`).
 
 ## Goal
 
@@ -115,9 +127,10 @@ README/SPEC.
 - Keep `load_reference` dictionary-free so the Python goldens stay unchanged.
 - WASM: pass the dictionary bytes into `Silero::load_uk_from_parts` /
   `Silero::load_v4_ua_from_parts` and `UkSilero::new` / `UkSilero.loadV4`;
-  measure load time and bundle size. If 12 MB is too much,
-  pre-stress in the worker and pass `+` marks, but then the accentor must not
-  re-stress clitics.
+  implemented as `loadUkWithDictionary`, `loadV4WithDictionary` and
+  `loadV2WithDictionary`; measure load time and bundle size. If 12 MB is too
+  much, pre-stress in the worker and pass `+` marks, but then the accentor must
+  not re-stress clitics.
 
 Acceptance: hard suite at least 55/60 with the dictionary, 45/60 without; no
 regression on the normal corpus; explicit `+` still wins; `make check` green.
@@ -217,7 +230,7 @@ the dictionary against the Python goldens (`prepared` exact, audio within 1e-2).
 Licence/attribution is recorded in `NOTICE`, `legal/` and README. Remaining: WASM
 dictionary loading and the hard-suite score with the v4 dictionary.
 
-Status 2026-12-12: `mykyta_v2` (Tacotron2/LSTM + 48-kHz-HiFi-GAN/PQMF) is ported
+Status 2026-12-16: `mykyta_v2` (Tacotron2/LSTM + 48-kHz-HiFi-GAN/PQMF) is ported
 end-to-end. `models/mykyta-v2/` contains the 48-kHz export (130 MiB), config and
 a deterministic golden; `src/acoustic/tacotron2.rs`, `src/vocoder/hifigan_v2.rs`
 and `run_mykyta_v2` implement the pipeline. The TorchScript prenet hardcodes
@@ -226,25 +239,28 @@ dropout in inference; the Rust port uses a fixed xorshift64* mask sequence
 `tests/mykyta_lengths.rs` covers the frame cap. An optional `stress_dict.tsv`
 is loaded before the mykyta_v2 text frontend (or attached with
 `Silero::with_ukrainian_dictionary`); explicit `+` marks win. With the
-dictionary plus four context rules in `src/text/homographs_uk.rs` the UK hard suite reaches 57/60 instead of 45/60. WASM is a documented non-goal
-(~130 MiB, no `loadV2`); licence/attribution is in `NOTICE`, `legal/` and README.
-E1–E8 are documented in `docs/akanye-experimente.md`.
+dictionary plus four context rules in `src/text/homographs_uk.rs` the UK hard
+suite reaches 60/60 instead of 46/60. WASM/parts loading is available with
+`Silero::load_mykyta_v2_from_parts` and `loadV2`/`loadV2WithDictionary`; the
+package is still ~130 MiB, so native CPU remains the default path.
+Licence/attribution is in `NOTICE`, `legal/` and README. E1–E8 are documented
+in `docs/akanye-experimente.md`.
 
 Acceptance: `v4_ua` matches Python within the existing tolerances, the manual
 stress sentence passes the "носити" test, and the WASM size stays below the
 current CIS package.
 
 Effort: roughly 3–5 days for config/acoustic/exporter; +1–2 days for the v4
-vocoder and WASM. `mykyta_v2` is ported, but at 130 MiB and with a different
-Tacotron2 architecture it is native-only; WASM is a documented non-goal.
+vocoder and WASM. `mykyta_v2` is ported; WASM loaders exist, but at 130 MiB and
+with a different Tacotron2 architecture the native CPU remains the default path.
 
 Quick fallback: switch the player to the best `v5_cis_ext` voice. It is a
 0.5–1 day change, but the same v5 acoustic model still has some akanye.
 
 ### P6 — Verification and release
 
-- Pin the hard-suite scores: 45/60 without dictionary, 55/60 with dictionary,
-  58+/60 after P4.
+- Pin the hard-suite scores: 46/60 without dictionary, 60/60 with dictionary
+  (mykyta_v2 and v5 attached dictionary; `tests/stress_hard.rs`).
 - Run `make listen-uk`, `make check`, `make test-release*`; update SPEC and
   README; check `make check-docs`.
 - Keep generated WAVs and `stress_dict.tsv` out of git.

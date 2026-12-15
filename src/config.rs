@@ -235,29 +235,24 @@ impl Config {
                 path.display()
             )));
         }
-        let char_ids: HashMap<char, u32> = self
-            .symbol_to_id
-            .iter()
-            .filter_map(|(key, &id)| {
-                let mut chars = key.chars();
-                match (chars.next(), chars.next()) {
-                    (Some(ch), None) => Some((ch, id)),
-                    _ => None,
-                }
-            })
-            .collect();
+        let mut char_ids = HashMap::with_capacity(self.symbol_to_id.len());
+        for (key, &id) in &self.symbol_to_id {
+            let mut chars = key.chars();
+            let (Some(ch), None) = (chars.next(), chars.next()) else {
+                return Err(Error::model_msg(format!(
+                    "{}: Symbolschlüssel {key:?} ist kein Einzelzeichen",
+                    path.display()
+                )));
+            };
+            char_ids.insert(ch, id);
+        }
         if self.symbols.chars().any(|ch| !char_ids.contains_key(&ch)) {
             return Err(Error::model_msg(format!(
                 "{}: Symbol ohne ID",
                 path.display()
             )));
         }
-        let symbol_count = self
-            .symbol_to_id
-            .values()
-            .copied()
-            .max()
-            .map_or(0, |max| max as usize + 1);
+        let symbol_count = id_bound(self.symbol_to_id.values().copied().max(), path, "Symbol")?;
         if symbol_count != self.symbol_to_id.len() {
             return Err(Error::model_msg(format!(
                 "{}: {} Symbol-IDs, aber IDs bis {}",
@@ -278,18 +273,25 @@ impl Config {
     /// Prüft Sprecher-IDs auf Lücken-Deckung und Duplikate. Liefert die Zeilenzahl der
     /// Speaker-Embeddings.
     fn validate_speakers(&self, path: &Path) -> Result<usize> {
-        let speaker_max = self
-            .speakers
-            .values()
-            .copied()
-            .max()
-            .map_or(0, |max| max as usize + 1);
+        if self.speakers.is_empty() {
+            return Err(Error::model_msg(format!(
+                "{}: keine Sprecher",
+                path.display()
+            )));
+        }
+        let speaker_max = id_bound(self.speakers.values().copied().max(), path, "Sprecher")?;
         let speaker_count = self.speaker_rows.unwrap_or(speaker_max);
-        if speaker_count < speaker_max || speaker_count == 0 {
+        if speaker_count < speaker_max {
             return Err(Error::model_msg(format!(
                 "{}: speaker_rows {speaker_count} deckt Sprecher-IDs bis {} nicht ab",
                 path.display(),
                 speaker_max.saturating_sub(1)
+            )));
+        }
+        if speaker_count == 0 {
+            return Err(Error::model_msg(format!(
+                "{}: speaker_rows 0",
+                path.display()
             )));
         }
         let mut seen = HashSet::with_capacity(self.speakers.len());
@@ -580,6 +582,22 @@ fn single_char(text: &str) -> Option<char> {
     }
 }
 
+/// Größte ID plus eins, oder 0 ohne IDs; scheitert, wenn der Zähler nicht in `usize` passt.
+fn id_bound(max: Option<u32>, path: &Path, label: &str) -> Result<usize> {
+    match max {
+        None => Ok(0),
+        Some(max) => usize::try_from(max)
+            .ok()
+            .and_then(|max| max.checked_add(1))
+            .ok_or_else(|| {
+                Error::model_msg(format!(
+                    "{}: {label}-ID {max} ist zu groß für diese Plattform",
+                    path.display()
+                ))
+            }),
+    }
+}
+
 /// Prüft, dass `ids` jede Zahl aus `0..count` genau einmal enthält.
 ///
 /// Meldet den kleinsten doppelten Wert, sonst die gefundenen IDs, falls sie nicht
@@ -599,7 +617,10 @@ fn check_dense_ids(path: &Path, label: &str, mut ids: Vec<u32>, count: usize) ->
             )));
         }
     }
-    let expected: HashSet<u32> = (0..count as u32).collect();
+    let expected_count = u32::try_from(count).map_err(|_| {
+        Error::model_msg(format!("{}: zu viele {label}-IDs: {count}", path.display()))
+    })?;
+    let expected: HashSet<u32> = (0..expected_count).collect();
     if seen != expected {
         let mut found: Vec<u32> = seen.into_iter().collect();
         found.sort_unstable();
@@ -816,5 +837,26 @@ mod tests {
             .expect_err("ID außerhalb 0..3 muss abgelehnt werden")
             .to_string();
         assert!(err.contains("[0, 1, 5]"), "Fehler: {err}");
+    }
+
+    #[test]
+    fn config_rejects_multi_char_symbol_key() {
+        let mut value = v4_json();
+        value["symbol_to_id"]["аб"] = serde_json::json!(3);
+        let error = v4_from_json(&value)
+            .expect_err("mehrzeichiger Schlüssel muss scheitern")
+            .to_string();
+        assert!(error.contains("Einzelzeichen"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn config_rejects_empty_speakers() {
+        let mut value = v4_json();
+        value["speakers"] = serde_json::json!({});
+        value["speaker_rows"] = serde_json::json!(3);
+        let error = v4_from_json(&value)
+            .expect_err("leere Sprecherliste muss scheitern")
+            .to_string();
+        assert!(error.contains("keine Sprecher"), "Fehler: {error}");
     }
 }

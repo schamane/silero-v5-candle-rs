@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "silero-v5-candle-rs"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -1309,6 +1309,7 @@ dependencies = [
 name = "silero-v5-candle-wasm"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "silero-v5-candle-rs",
  "wasm-bindgen",
 ]

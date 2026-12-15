@@ -13,6 +13,7 @@ use std::path::Path;
 use candle_core::Tensor;
 
 use crate::text::ngram::{Linear, NgramEmbedding, run_mlp, softmax_argmax};
+use crate::text::stress_dict::StressDictionary;
 use crate::text::tokens::{Token, hyphen_parts, lower_chars, ordinal_positions};
 use crate::{Error, Result};
 
@@ -37,12 +38,16 @@ pub struct StressOptions {
     /// Auch Wörter mit genau einem Vokal betonen. `Default` ist `true`, wie im
     /// Python-Akzentor.
     pub stress_single_vowel: bool,
+    /// Ukrainische Funktionswörter und Klitika unbetont lassen. `Default` ist
+    /// `false`, damit die Python-Goldens unverändert bleiben.
+    pub skip_clitics: bool,
 }
 
 impl Default for StressOptions {
     fn default() -> Self {
         Self {
             stress_single_vowel: true,
+            skip_clitics: false,
         }
     }
 }
@@ -52,6 +57,8 @@ impl Default for StressOptions {
 pub struct UkrainianAccentor {
     embedding: NgramEmbedding,
     stress: Vec<Linear>,
+    /// Optionales Wörterbuch, das `Silero` vor den n-Gramm-Köpfen anwendet.
+    dictionary: Option<StressDictionary>,
 }
 
 impl UkrainianAccentor {
@@ -126,7 +133,22 @@ impl UkrainianAccentor {
                 stress[3].out()
             )));
         }
-        Ok(Self { embedding, stress })
+        Ok(Self {
+            embedding,
+            stress,
+            dictionary: None,
+        })
+    }
+
+    /// Hängt ein optionales ukrainisches Stresswörterbuch an den Akzentor.
+    pub(crate) fn set_dictionary(&mut self, dictionary: StressDictionary) {
+        self.dictionary = Some(dictionary);
+    }
+
+    /// Das angehängte Stresswörterbuch, falls vorhanden.
+    #[must_use]
+    pub(crate) fn dictionary(&self) -> Option<&StressDictionary> {
+        self.dictionary.as_ref()
     }
 
     /// Logits der Stress-Klassen für jedes Wort. Nur für die Golden-Tests.
@@ -152,14 +174,16 @@ impl UkrainianAccentor {
                 output.push(token.raw.clone());
                 continue;
             }
-            let raw_lower = lower_chars(&token.raw);
-            if raw_lower.contains(&STRESS_TOKEN) {
+            let lower = &token.clean;
+            if leaves_token_unchanged(lower, options) {
                 output.push(token.raw.clone());
                 continue;
             }
-            let vector = self.embedding.word_vector(&token.clean);
+            let vector = self.embedding.word_vector(lower);
             let logits = run_mlp(&self.stress, &vector);
-            output.push(apply_prediction(&token.raw, &logits, options));
+            output.push(apply_prediction_with_lower(
+                &token.raw, lower, &logits, options,
+            ));
         }
         output.concat()
     }
@@ -223,12 +247,88 @@ fn is_delimiter(ch: char) -> bool {
         )
 }
 
+/// Ukrainische Klitika und Funktionswörter, die bei `skip_clitics` unbetont bleiben.
+const CLITICS: &[&str] = &[
+    "я",
+    "у",
+    "і",
+    "й",
+    "а",
+    "з",
+    "за",
+    "до",
+    "на",
+    "ми",
+    "ти",
+    "ви",
+    "він",
+    "вона",
+    "воно",
+    "вони",
+    "це",
+    "не",
+    "та",
+    "чи",
+    "що",
+    "як",
+    "де",
+    "коли",
+    "в",
+    "о",
+    "об",
+    "при",
+    "по",
+    "від",
+    "під",
+    "над",
+    "для",
+    "без",
+    "через",
+    "між",
+    "перед",
+    "після",
+    "ще",
+    "вже",
+    "ж",
+    "б",
+    "би",
+    "то",
+    "але",
+    "або",
+];
+
+/// `true`, wenn `word` (bereits klein geschrieben) in der Klitikliste steht.
+pub(crate) fn is_clitic(word: &[char]) -> bool {
+    CLITICS
+        .iter()
+        .any(|clitic| clitic.chars().eq(word.iter().copied()))
+}
+
+/// `true`, wenn ein Token unverändert bleiben muss: explizite Marke oder Klitik.
+fn leaves_token_unchanged(lower: &[char], options: StressOptions) -> bool {
+    lower.contains(&STRESS_TOKEN) || (options.skip_clitics && is_clitic(lower))
+}
+
 /// Setzt die Betonung für ein bereits vorbereitetes Wort.
+#[cfg(test)]
 fn apply_prediction(raw: &[char], logits: &[f32], options: StressOptions) -> Vec<char> {
     let raw_lower = lower_chars(raw);
+    apply_prediction_with_lower(raw, &raw_lower, logits, options)
+}
+
+/// Wie [`apply_prediction`], aber mit bereits bestimmter Kleinschreibung.
+fn apply_prediction_with_lower(
+    raw: &[char],
+    raw_lower: &[char],
+    logits: &[f32],
+    options: StressOptions,
+) -> Vec<char> {
+    if leaves_token_unchanged(raw_lower, options) {
+        return raw.to_vec();
+    }
     let (probs, prediction) = softmax_argmax(logits);
     let passed_threshold = probs[prediction] > STRESS_THRESHOLD;
-    let (mut positions, num_vowels, first_vowel) = get_positions(&raw_lower, &[prediction as i32]);
+    let (mut positions, num_vowels, first_vowel) = get_positions(raw_lower, &[prediction as i32]);
     if num_vowels == 0 {
         return raw.to_vec();
     }
@@ -343,6 +443,7 @@ mod tests {
             &flat,
             StressOptions {
                 stress_single_vowel: false,
+                skip_clitics: false,
             },
         );
         assert_eq!(without.iter().collect::<String>(), "дім");
@@ -367,5 +468,66 @@ mod tests {
         let word = chars("Молоко");
         let stressed = apply_prediction(&word, &logits_for(1), StressOptions::default());
         assert_eq!(stressed.iter().collect::<String>(), "Мол+око");
+    }
+
+    #[test]
+    fn clitics_are_skipped_only_with_option() {
+        let skip = StressOptions {
+            skip_clitics: true,
+            ..Default::default()
+        };
+        for clitic in CLITICS {
+            let word = chars(clitic);
+            let skipped = apply_prediction(&word, &logits_for(0), skip);
+            assert_eq!(skipped, word, "Klitik {clitic:?} darf nicht betont werden");
+        }
+        for clitic in ["на", "я", "він"] {
+            let word = chars(clitic);
+            let default = apply_prediction(&word, &logits_for(0), StressOptions::default());
+            assert_ne!(
+                default, word,
+                "Klitik {clitic:?} muss ohne Option betont bleiben"
+            );
+        }
+        let word = chars("молоко");
+        let stressed = apply_prediction(&word, &logits_for(1), skip);
+        assert_eq!(stressed.iter().collect::<String>(), "мол+око");
+    }
+
+    #[test]
+    fn explicit_mark_survives_clitic_policy() {
+        let skip = StressOptions {
+            skip_clitics: true,
+            ..Default::default()
+        };
+        for raw in ["н+а", "мол+око"] {
+            let word = chars(raw);
+            let stressed = apply_prediction(&word, &logits_for(0), skip);
+            assert_eq!(stressed.iter().collect::<String>(), raw);
+        }
+    }
+
+    #[test]
+    fn skip_clitics_without_single_vowel_still_respects_non_clitics() {
+        let options = StressOptions {
+            stress_single_vowel: false,
+            skip_clitics: true,
+        };
+        let flat = vec![0.0; MAX_VOWELS];
+        assert_eq!(
+            apply_prediction(&chars("дім"), &flat, options)
+                .iter()
+                .collect::<String>(),
+            "дім"
+        );
+        assert_eq!(
+            apply_prediction(&chars("на"), &flat, options)
+                .iter()
+                .collect::<String>(),
+            "на"
+        );
+        let word = chars("молоко");
+        let stressed = apply_prediction(&word, &logits_for(1), options);
+        assert_eq!(stressed.iter().collect::<String>(), "мол+око");
     }
 }

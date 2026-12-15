@@ -1,4 +1,5 @@
-//! Browser bridge for the Ukrainian `v5_cis_base_nostress` and `v4_ua` exports.
+//! Browser bridge for the Ukrainian `v5_cis_base_nostress`, `v4_ua` and
+//! `mykyta_v2` exports.
 //!
 //! License: CC BY-NC-SA 4.0; see `../LICENSE` and `../NOTICE`.
 //!
@@ -21,7 +22,8 @@ impl UkSilero {
     /// Loads a Ukrainian export from the exported files.
     ///
     /// For `v5_cis_base_nostress`, pass config, acoustic, ISTFT window, accentor
-    /// and ngrams. For `v4_ua`, use [`UkSilero::load_v4`] instead.
+    /// and ngrams. For `v4_ua` and `mykyta_v2`, use [`UkSilero::load_v4`] or
+    /// [`UkSilero::load_v2`] instead.
     #[wasm_bindgen(constructor)]
     pub fn new(
         config_json: String,
@@ -33,6 +35,30 @@ impl UkSilero {
         let model =
             Silero::load_uk_from_parts(&config_json, acoustic, &istft_window, &accentor, &ngrams)
                 .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self::from_model(model))
+    }
+
+    /// Loads a `v5_cis_base_nostress` export and attaches the Ukrainian
+    /// `stress_dict.tsv` from a UTF-8 string.
+    #[wasm_bindgen(js_name = loadUkWithDictionary)]
+    pub fn load_uk_with_dictionary(
+        config_json: String,
+        acoustic: Vec<u8>,
+        istft_window: Vec<u8>,
+        accentor: Vec<u8>,
+        ngrams: String,
+        dictionary: String,
+    ) -> Result<UkSilero, JsValue> {
+        let model = Silero::load_uk_from_parts(
+            &config_json,
+            acoustic,
+            &istft_window,
+            &accentor,
+            &ngrams,
+        )
+        .map_err(|error| JsValue::from_str(&error.to_string()))?
+        .with_ukrainian_dictionary(&dictionary)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
         Ok(Self::from_model(model))
     }
 
@@ -61,6 +87,31 @@ impl UkSilero {
         Ok(Self::from_model(model))
     }
 
+    /// Loads a dedicated `mykyta_v2` export from `config.json` and
+    /// `acoustic.safetensors`.
+    #[wasm_bindgen(js_name = loadV2)]
+    pub fn load_v2(config_json: String, acoustic: Vec<u8>) -> Result<UkSilero, JsValue> {
+        let model = Silero::load_mykyta_v2_from_parts(&config_json, acoustic)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self::from_model(model))
+    }
+
+    /// Loads a `mykyta_v2` export and attaches the optional Ukrainian
+    /// `stress_dict.tsv` from a UTF-8 string. Use [`UkSilero::load_v2`] when
+    /// the caller supplies explicit `+` marks instead.
+    #[wasm_bindgen(js_name = loadV2WithDictionary)]
+    pub fn load_v2_with_dictionary(
+        config_json: String,
+        acoustic: Vec<u8>,
+        dictionary: String,
+    ) -> Result<UkSilero, JsValue> {
+        let model = Silero::load_mykyta_v2_from_parts(&config_json, acoustic)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?
+            .with_ukrainian_dictionary(&dictionary)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self::from_model(model))
+    }
+
     fn from_model(model: Silero) -> Self {
         Self {
             model,
@@ -77,11 +128,30 @@ impl UkSilero {
         self.model.sample_rate()
     }
 
+    /// Whether the model's accentor applies to `voice`.
+    #[wasm_bindgen(js_name = hasAccentorFor)]
+    #[must_use]
+    pub fn has_accentor_for(&self, voice: &str) -> bool {
+        self.model.has_accentor_for(voice)
+    }
+
+    /// Speaker names from `config.json` as a JSON array string.
+    #[wasm_bindgen]
+    pub fn voices(&self) -> Result<String, JsValue> {
+        serde_json::to_string(self.model.voices())
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
     /// Splits `text` and resets the chunk cursor. Returns the number of chunks.
     #[wasm_bindgen]
     pub fn prepare(&mut self, text: &str, voice: &str, limit: usize) -> Result<usize, JsValue> {
         if !self.model.has_voice(voice) {
             return Err(JsValue::from_str(&format!("unknown voice {voice:?}")));
+        }
+        if self.model.has_accentor() && !self.model.has_accentor_for(voice) {
+            return Err(JsValue::from_str(&format!(
+                "voice {voice:?} has no matching accentor"
+            )));
         }
         self.voice = voice.to_string();
         self.chunks = split_chunks(text, limit.max(3));

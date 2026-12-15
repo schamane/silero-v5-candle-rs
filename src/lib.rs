@@ -19,7 +19,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use candle_core::{DType, Device, Tensor};
@@ -30,7 +30,7 @@ use acoustic::forward::Acoustic;
 use acoustic::forward::AcousticOutput;
 use acoustic::tacotron2::Tacotron2;
 use config::{Architecture, Config, StressConfig};
-use error::stage;
+use error::{io_at, stage};
 use text::accentor::{AccentOptions, Accentor};
 use text::homosolver::HomoSolver;
 #[cfg(not(feature = "test-util"))]
@@ -110,8 +110,10 @@ fn metal_probe(device: &Device) -> candle_core::Result<()> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeviceChoice {
     /// [`default_device`]: Metal, wenn nutzbar, sonst CPU. Bei `mykyta_v2`
-    /// bleibt `Auto` auf der CPU, weil der autoregressive Decoder dort
-    /// schneller ist; `Metal` erzwingt Metal.
+    /// bleibt `Auto` auf der CPU, weil ein kalter Metal-Start die Shader
+    /// einmalig übersetzt (~3,4 s Laden plus ~4 s erste Synthese für 1,88 s
+    /// Audio, gemessen 2026-12-15); warm ist Metal schneller, deshalb
+    /// erzwingt `Metal` den GPU-Pfad.
     #[default]
     Auto,
     /// Immer die CPU.
@@ -401,6 +403,8 @@ pub struct Silero {
     acoustic: AcousticModel,
     /// `None` bei `v5_cis_ext`: der Aufrufer setzt die Betonung mit `+`.
     stress: Option<StressModel>,
+    /// Optionen für den ukrainischen Akzentor; `Default` entspricht den Goldens.
+    stress_options: StressOptions,
     vocoder: VocoderModel,
     device: Device,
 }
@@ -436,9 +440,31 @@ fn assemble(
         voices,
         acoustic,
         stress,
+        stress_options: StressOptions::default(),
         vocoder,
         device: device.clone(),
     }
+}
+
+/// Kleinschreibung und Whitespace-Kollaps ohne Symbolfilter, für die
+/// quellnahe `accent_text`-Ausgabe von `mykyta_v2`.
+fn lower_collapsed_chars(text: &str) -> Vec<char> {
+    let mut output = Vec::with_capacity(text.len());
+    let mut pending_space = false;
+    for ch in text.chars() {
+        for lower in ch.to_lowercase() {
+            if lower.is_whitespace() {
+                pending_space = !output.is_empty();
+            } else {
+                if pending_space {
+                    output.push(' ');
+                    pending_space = false;
+                }
+                output.push(lower);
+            }
+        }
+    }
+    output
 }
 
 impl Silero {
@@ -450,10 +476,12 @@ impl Silero {
     /// Auf einem Basis-M1 ist Metal bei einem einzelnen Chunk schneller (gemessen
     /// etwa 1,2-1,6x); bei mehrchunkigem Text liegen CPU und Metal nahe beieinander
     /// (`SILERO_DEVICE=cpu` schaltet Metal ab). `mykyta_v2` bleibt bei der
-    /// automatischen Wahl auf der CPU: Der autoregressive Decoder ist dort
-    /// schneller (gemessen 0,40 s vs. 3,49 s für 1,88 s Audio); ein explizites
-    /// `SILERO_DEVICE=metal` lädt trotzdem Metal. Welches Gerät gewählt wurde,
-    /// sagt [`Silero::device`].
+    /// automatischen Wahl auf der CPU, damit der erste Aufruf nicht die
+    /// Metal-Shader-Kompilierung bezahlt: ein kalter Metal-Start brauchte
+    /// 2026-12-15 3,4 s Laden und 4,0 s erste Synthese für 1,88 s Audio, warm
+    /// war Metal dagegen schneller (0,20 s kurz, 1,46 s lang, 6,35 s Corpus);
+    /// ein explizites `SILERO_DEVICE=metal` lädt trotzdem Metal. Welches Gerät
+    /// gewählt wurde, sagt [`Silero::device`].
     ///
     /// Mitten im Lauf scheiternde Metal-Aufrufe erscheinen als [`Error::Pipeline`],
     /// ohne Rückfall auf die CPU; siehe die Hinweise bei [`Silero`].
@@ -481,10 +509,11 @@ impl Silero {
     /// wenn Metal nicht verfügbar ist.
     pub fn load_with_choice(dir: &Path, choice: DeviceChoice) -> Result<Self> {
         let device = choice.resolve()?;
-        // mykyta_v2 ist autoregressiv: Der Gate-Readback pro Frame macht Metal
-        // langsamer als die CPU (gemessen 3,49 s vs. 0,40 s für 1,88 s Audio).
-        // Nur die automatische Wahl weicht deshalb auf die CPU aus; ein
-        // explizites `metal` bleibt erhalten.
+        // mykyta_v2: Der erste Metal-Lauf in einem frischen Prozess bezahlt die
+        // Shader-Kompilierung (gemessen 3,4 s Laden + 4,0 s Synthese für 1,88 s
+        // Audio); warm ist Metal schneller (0,20 s / 1,46 s / 6,35 s für kurz /
+        // lang / Corpus, gemessen 2026-12-15). Nur die automatische Wahl weicht
+        // deshalb auf die CPU aus; ein explizites `metal` bleibt erhalten.
         let device = if choice == DeviceChoice::Auto && is_mykyta_v2(dir) {
             Device::Cpu
         } else {
@@ -506,9 +535,9 @@ impl Silero {
     }
 
     /// Hängt ein ukrainisches `stress_dict.tsv` an ein bereits geladenes
-    /// `v4_ua`- oder `mykyta_v2`-Modell. Für WASM und andere Aufrufer ohne
-    /// Dateisystem; `Silero::load` liest die Datei automatisch aus dem
-    /// Modellverzeichnis.
+    /// `v4_ua`-, `mykyta_v2`-Modell oder ein v5-Paket mit ukrainischem
+    /// Akzentor. Für WASM und andere Aufrufer ohne Dateisystem; `Silero::load`
+    /// liest die Datei automatisch aus dem Modellverzeichnis.
     ///
     /// Vorhandene `+`-Marken im Text bleiben unangetastet; das Wörterbuch setzt
     /// nur fehlende Markierungen. Die Methode ersetzt ein bereits geladenes
@@ -516,22 +545,39 @@ impl Silero {
     ///
     /// # Errors
     ///
-    /// Gibt [`Error::Model`] zurück, wenn die Architektur nicht `v4_ua` oder
-    /// `mykyta_v2` ist oder das TSV syntaktisch ungültig, unsortiert oder doppelt
-    /// ist.
+    /// Gibt [`Error::Model`] zurück, wenn das Paket weder `v4_ua`/`mykyta_v2`
+    /// noch ein v5-Paket mit ukrainischem Akzentor ist, oder wenn das TSV
+    /// syntaktisch ungültig, unsortiert oder doppelt ist.
     pub fn with_ukrainian_dictionary(mut self, tsv: &str) -> Result<Self> {
-        if !matches!(
+        if matches!(
             self.config.architecture(),
             Architecture::V4Ua | Architecture::MykytaV2
         ) {
-            return Err(Error::model_msg(
-                "with_ukrainian_dictionary expects a v4_ua or mykyta_v2 package",
-            ));
+            let dictionary = StressDictionary::from_uk_tsv(tsv.to_owned())?;
+            self.stress = Some(StressModel::Dictionary(dictionary));
+            return Ok(self);
         }
-        self.stress = Some(StressModel::Dictionary(StressDictionary::from_uk_tsv(
-            tsv.to_owned(),
-        )?));
+        let Some(StressModel::Uk(accentor)) = &mut self.stress else {
+            return Err(Error::model_msg(
+                "with_ukrainian_dictionary expects a v4_ua, mykyta_v2 or v5 package \
+                 with a Ukrainian accentor",
+            ));
+        };
+        let dictionary = StressDictionary::from_uk_tsv(tsv.to_owned())?;
+        accentor.set_dictionary(dictionary);
         Ok(self)
+    }
+
+    /// Setzt Optionen für den ukrainischen Akzentor (etwa Klitika oder die
+    /// Ein-Vokal-Regel). Ohne Aufruf gelten die Python-Golden-Defaults.
+    ///
+    /// Betrifft nur den ukrainischen n-Gramm-Akzentor (`v5_cis_base_nostress`
+    /// und `v5_cis_ext` mit Akzentor); v4_ua, mykyta_v2 und der russische
+    /// Akzentor bleiben unverändert.
+    #[must_use]
+    pub fn with_stress_options(mut self, options: StressOptions) -> Self {
+        self.stress_options = options;
+        self
     }
 
     /// Lädt ein `v5_cis_base_nostress`-Export aus Speicherpuffern: `config.json`,
@@ -642,6 +688,49 @@ impl Silero {
         Ok(assemble(config, acoustic, None, vocoder, device))
     }
 
+    /// Lädt ein `mykyta_v2`-Export aus `config.json` und `acoustic.safetensors`.
+    /// Für WASM, wo es kein Dateisystem gibt.
+    ///
+    /// Optionales `stress_dict.tsv` wird hier nicht gelesen; der Aufrufer
+    /// markiert die Betonung mit `+` oder ruft
+    /// [`Silero::with_ukrainian_dictionary`] auf.
+    ///
+    /// # Errors
+    ///
+    /// Gibt [`Error::Model`] zurück, wenn die Konfiguration ungültig ist oder das
+    /// Paket nicht `mykyta_v2` ist.
+    pub fn load_mykyta_v2_from_parts(config_json: &str, acoustic: Vec<u8>) -> Result<Self> {
+        Self::load_mykyta_v2_from_parts_with_device(config_json, acoustic, &Device::Cpu)
+    }
+
+    /// Wie [`Silero::load_mykyta_v2_from_parts`], aber mit explizitem Gerät.
+    ///
+    /// # Errors
+    ///
+    /// Wie [`Silero::load_mykyta_v2_from_parts`].
+    pub fn load_mykyta_v2_from_parts_with_device(
+        config_json: &str,
+        acoustic: Vec<u8>,
+        device: &Device,
+    ) -> Result<Self> {
+        let config = Config::from_json(config_json, "config.json")?;
+        if config.architecture() != Architecture::MykytaV2 {
+            return Err(Error::model_msg(
+                "load_mykyta_v2_from_parts expects a mykyta_v2 package",
+            ));
+        }
+        let vb = VarBuilder::from_buffered_safetensors(acoustic, DType::F32, device)
+            .map_err(|e| Error::model("acoustic.safetensors", e))?;
+        let acoustic = AcousticModel::Tacotron2(
+            Tacotron2::load(vb.pp("tacotron"), device, config.symbol_count())
+                .map_err(|e| Error::model("acoustic", e))?,
+        );
+        let vocoder = VocoderModel::MykytaV2(
+            HifiGanV2::load(vb.pp("vocoder")).map_err(|e| Error::model("vocoder", e))?,
+        );
+        Ok(assemble(config, acoustic, None, vocoder, device))
+    }
+
     /// Wie [`Silero::load`], aber ohne `stress_dict.tsv`. Nur für die Golden-Tests:
     /// die Python-Referenz kennt das optionale Wörterbuch nicht.
     #[cfg(feature = "test-util")]
@@ -659,12 +748,9 @@ impl Silero {
         let config = Config::load(&dir.join("config.json"))?;
 
         let weights = dir.join("acoustic.safetensors");
-        // SAFETY: Die Modelldateien in `dir` dürfen während des Mappings nicht geändert
-        // oder ersetzt werden. Sonst ist der Inhalt des gemappten Speichers undefiniert.
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(std::slice::from_ref(&weights), DType::F32, device)
-                .map_err(|e| Error::model(weights.display().to_string(), e))?
-        };
+        let weights_bytes = std::fs::read(&weights).map_err(io_at(weights.clone()))?;
+        let vb = VarBuilder::from_buffered_safetensors(weights_bytes, DType::F32, device)
+            .map_err(|e| Error::model(weights.display().to_string(), e))?;
         let acoustic = match config.architecture() {
             Architecture::MykytaV2 => AcousticModel::Tacotron2(
                 Tacotron2::load(vb.pp("tacotron"), device, config.symbol_count())
@@ -676,6 +762,7 @@ impl Silero {
             ),
         };
         let vocoder = VocoderModel::load(&vb, &config, WindowSource::File(dir))?;
+        drop(vb);
         let stress = match config.stress() {
             StressConfig::Ru { bert, tokenizer } => Some(StressModel::Ru {
                 accentor: Accentor::load(dir, with_dictionary)?,
@@ -684,7 +771,13 @@ impl Silero {
                 // außerdem einen GPU-Sync vor der Akustik.
                 homosolver: HomoSolver::load(dir, &Device::Cpu, bert, tokenizer)?,
             }),
-            StressConfig::Uk(_) => Some(StressModel::Uk(UkrainianAccentor::load(dir)?)),
+            StressConfig::Uk(_) => {
+                let mut accentor = UkrainianAccentor::load(dir)?;
+                if with_dictionary && let Some(dictionary) = StressDictionary::load_uk(dir)? {
+                    accentor.set_dictionary(dictionary);
+                }
+                Some(StressModel::Uk(accentor))
+            }
             StressConfig::None => match config.architecture() {
                 Architecture::V4Ua | Architecture::MykytaV2 if with_dictionary => {
                     StressDictionary::load_uk(dir)?.map(StressModel::Dictionary)
@@ -721,8 +814,12 @@ impl Silero {
     /// `true`, wenn der Akzentor für die Sprache dieser Stimme gilt. Ein
     /// ukrainischer Akzentor im CIS-Paket betrifft nur `ukr_*`-Stimmen; ein
     /// Stresswörterbuch für `v4_ua`/`mykyta_v2` gilt für alle Stimmen des Pakets.
+    /// Unbekannte Stimmen liefern immer `false`.
     #[must_use]
     pub fn has_accentor_for(&self, voice: &str) -> bool {
+        if !self.has_voice(voice) {
+            return false;
+        }
         match &self.stress {
             Some(StressModel::Ru { .. } | StressModel::Dictionary(_)) => true,
             Some(StressModel::Uk(_)) => self.config.accentor_matches(voice),
@@ -751,7 +848,8 @@ impl Silero {
     /// Die Ausgabe setzt `+` vor den betonten Vokal (`он+а`, `он+и`) und ersetzt `е`
     /// durch `ё`, wo das Modell es setzt. Bei `v4_ua` und `mykyta_v2` läuft das
     /// optionale ukrainische Wörterbuch vor der Textvorbereitung; bei `v4_ua` ist
-    /// die Ausgabe bereits ASCII.
+    /// die Ausgabe bereits ASCII, bei `mykyta_v2` bleibt sie quellnah (klein
+    /// geschrieben, Whitespace kollabiert, Apostrophe und Satzzeichen erhalten).
     ///
     /// Für längeren Text zuerst mit [`split_chunks`] teilen; die Betonung ist wie bei
     /// [`Silero::synthesize_text`] chunkweise.
@@ -761,6 +859,21 @@ impl Silero {
     /// Gibt [`Error::Input`] zurück, wenn der Text keine sprechbaren Zeichen enthält oder
     /// `voice` unbekannt ist, und [`Error::Pipeline`], wenn der Homograph-Löser fehlschlägt.
     pub fn accent_text(&self, text: &str, voice: &str) -> Result<String> {
+        if self.config.architecture() == Architecture::MykytaV2 {
+            let lowered = lower_collapsed_chars(text);
+            let accented_source = match &self.stress {
+                Some(StressModel::Dictionary(dictionary)) => dictionary.accent_uk(&lowered),
+                _ => lowered,
+            };
+            let source: String = accented_source.iter().collect();
+            let prepared = prepare_text_input(&self.config, &source);
+            if !prepared.has_text {
+                return Err(Error::Input("text is empty".into()));
+            }
+            let voice = self.resolve_voice(voice)?;
+            let accented = self.accent(&accented_source, voice)?;
+            return Ok(accented.accented.iter().collect());
+        }
         let prepared = self.prepare_text(text);
         if !prepared.has_text {
             return Err(Error::Input("text is empty".into()));
@@ -781,7 +894,7 @@ impl Silero {
         if !prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
-        self.synthesize_prepared(prepared, self.resolve_voice(voice)?)
+        self.synthesize_prepared(&prepared, self.resolve_voice(voice)?)
     }
 
     /// Synthetisiert beliebig langen Text lazy: zerlegt ihn in Chunks von höchstens
@@ -802,7 +915,7 @@ impl Silero {
         voice_error.map(Err).into_iter().chain(
             chunks
                 .into_iter()
-                .map(move |prepared| self.synthesize_prepared(prepared, voice)),
+                .map(move |prepared| self.synthesize_prepared(&prepared, voice)),
         )
     }
 
@@ -827,27 +940,32 @@ impl Silero {
         if chunks.is_empty() {
             return Err(Error::Input("text is empty".into()));
         }
-        let parallel = chunks.len() > 1;
-        let pool = if parallel {
-            chunk_pool(self.config.architecture())
-        } else {
-            None
-        };
-        let parts: Vec<Vec<f32>> = match pool {
-            Some(pool) => pool.install(|| {
-                chunks
-                    .into_par_iter()
-                    .map(|prepared| self.synthesize_prepared(prepared, voice))
-                    .collect::<Result<Vec<_>>>()
-            })?,
-            None => chunks
-                .into_iter()
-                .map(|prepared| self.synthesize_prepared(prepared, voice))
-                .collect::<Result<Vec<_>>>()?,
-        };
-        let mut audio = Vec::with_capacity(parts.iter().map(Vec::len).sum());
-        for part in parts {
-            audio.extend(part);
+        if let [prepared] = chunks.as_slice() {
+            return self.synthesize_prepared(prepared, voice);
+        }
+        let pool = chunk_pool(self.config.architecture());
+        let mut audio = Vec::new();
+        match pool {
+            Some(pool) => {
+                let batch_size = pool.current_num_threads().max(1);
+                for batch in chunks.chunks(batch_size) {
+                    let parts: Vec<Vec<f32>> = pool.install(|| {
+                        batch
+                            .par_iter()
+                            .map(|prepared| self.synthesize_prepared(prepared, voice))
+                            .collect::<Result<Vec<_>>>()
+                    })?;
+                    audio.reserve(parts.iter().map(Vec::len).sum::<usize>());
+                    for part in parts {
+                        audio.extend(part);
+                    }
+                }
+            }
+            None => {
+                for prepared in &chunks {
+                    audio.extend(self.synthesize_prepared(prepared, voice)?);
+                }
+            }
         }
         Ok(audio)
     }
@@ -870,8 +988,9 @@ impl Silero {
         })
     }
 
-    /// Betonung: Homograph-Löser (nur `v5_ru`), dann Akzentor. Ohne Änderung bleibt
-    /// der Satz geborgt, es gibt keine Kopie.
+    /// Betonung: Homograph-Löser (nur `v5_ru`), für den ukrainischen Akzentor
+    /// optionales Wörterbuch samt Homograph-Regeln, dann Akzentor. Ohne Änderung
+    /// bleibt der Satz geborgt, es gibt keine Kopie.
     fn accent<'s>(&self, sentence: &'s [char], voice: Voice) -> Result<Accented<'s>> {
         let homo = match &self.stress {
             Some(StressModel::Ru { homosolver, .. }) => {
@@ -884,7 +1003,15 @@ impl Silero {
                 Cow::Owned(accentor.accent(&homo, AccentOptions::default()))
             }
             Some(StressModel::Uk(accentor)) if voice.accent => {
-                Cow::Owned(accentor.accent(sentence, StressOptions::default()))
+                let accented = match accentor.dictionary() {
+                    Some(dictionary) => {
+                        let stressed = dictionary
+                            .accent_uk_with_clitics(&homo, self.stress_options.skip_clitics);
+                        accentor.accent(&stressed, self.stress_options)
+                    }
+                    None => accentor.accent(&homo, self.stress_options),
+                };
+                Cow::Owned(accented)
             }
             Some(StressModel::Uk(_)) | Some(StressModel::Dictionary(_)) | None => {
                 Cow::Borrowed(sentence)
@@ -961,7 +1088,7 @@ impl Silero {
 
     /// Die schlanke Produktionspipeline: gibt jede Zwischengröße frei, sobald die nächste
     /// Stufe sie verbraucht hat, und kopiert den Satz nicht.
-    fn synthesize_prepared(&self, prepared: PreparedText, voice: Voice) -> Result<Vec<f32>> {
+    fn synthesize_prepared(&self, prepared: &PreparedText, voice: Voice) -> Result<Vec<f32>> {
         if !prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
@@ -969,7 +1096,6 @@ impl Silero {
             let accented = self.accent(&prepared.sentence, voice)?;
             self.config.sequence(&accented.accented)?
         };
-        drop(prepared);
         match &self.vocoder {
             VocoderModel::V4(vocoder) => self.run_v4(vocoder, &ids, voice),
             VocoderModel::V5(vocoder) => self.run_v5(vocoder, &ids, voice),
@@ -1154,5 +1280,18 @@ mod tests {
             .expect_err("v5-Loader muss v4 ablehnen")
             .to_string();
         assert!(error.contains("v5_cis_base_nostress"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn mykyta_v2_parts_loader_rejects_the_other_architectures() {
+        for config in [V4_PARTS_CONFIG, V5_PARTS_CONFIG] {
+            let error = Silero::load_mykyta_v2_from_parts(config, Vec::new())
+                .expect_err("mykyta_v2-Loader muss v4 und v5 ablehnen")
+                .to_string();
+            assert!(
+                error.contains("load_mykyta_v2_from_parts"),
+                "Fehler: {error}"
+            );
+        }
     }
 }

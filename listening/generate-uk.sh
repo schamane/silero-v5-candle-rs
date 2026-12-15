@@ -73,10 +73,17 @@ synth "$out/control/base-ru_igor-s2.wav" "$base" ru_igor "$s2_plain"
 
 # Dedicated v4_ua package. Without stress_dict.tsv it has no automatic stress;
 # the manual line carries explicit + marks, the plain line relies on the model.
-if [[ -d "$v4" ]]; then
-    synth "$out/v4/v4-mykyta-s1-manual.wav" "$v4" mykyta "$s1_stress"
-    synth "$out/v4/v4-mykyta-s1-implicit.wav" "$v4" mykyta "$s1_plain"
-    synth "$out/v4/v4-mykyta-s3.wav" "$v4" mykyta "$s3_plain"
+# Load through a temporary directory without the optional stress_dict.tsv so
+# the render does not depend on whether that local dictionary was generated.
+if [[ -d "$v4" && -f "$v4/config.json" && -f "$v4/acoustic.safetensors" ]]; then
+    v4_plain=target/uk-listen/v4-no-dict
+    rm -rf "$v4_plain"
+    mkdir -p "$v4_plain"
+    ln -s "$(realpath "$v4/config.json")" "$v4_plain/config.json"
+    ln -s "$(realpath "$v4/acoustic.safetensors")" "$v4_plain/acoustic.safetensors"
+    synth "$out/v4/v4-mykyta-s1-manual.wav" "$v4_plain" mykyta "$s1_stress"
+    synth "$out/v4/v4-mykyta-s1-implicit.wav" "$v4_plain" mykyta "$s1_plain"
+    synth "$out/v4/v4-mykyta-s3.wav" "$v4_plain" mykyta "$s3_plain"
 else
     echo "SKIP: $v4 fehlt (scripts/export_silero_v4_ua.py)" >&2
 fi
@@ -134,7 +141,8 @@ control/
   base-ru_igor-s1/s2: same Ukrainian text with a Russian voice, no accentor.
 
 v4/
-  Dedicated v4_ua package (models/silero-v4-ua, voice mykyta).
+  Dedicated v4_ua package (models/silero-v4-ua, voice mykyta), loaded from a
+  temporary directory without the optional stress_dict.tsv.
   s1-manual uses explicit + marks; s1-implicit has none, so the package must
   choose the stress itself. s3 is the segment test. Missing package = SKIP.
 

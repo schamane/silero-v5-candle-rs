@@ -12,6 +12,8 @@ use candle_nn::ops::{sigmoid, softmax};
 use candle_nn::rnn::{Direction, LSTMState};
 use candle_nn::{Conv1d, Conv1dConfig, LSTM, LSTMConfig, Linear, Module, RNN, VarBuilder};
 
+use crate::config::MAX_POSITIONS;
+
 const ENCODER_DIM: usize = 512;
 const ENCODER_LSTM: usize = 256;
 const MEL_CHANNELS: usize = 128;
@@ -461,14 +463,17 @@ impl Tacotron2 {
     }
 
     pub(crate) fn forward(&self, ids: &[u32]) -> Result<Tacotron2Output> {
-        let input = Tensor::from_vec(ids.to_vec(), ids.len(), &self.device)?;
+        if ids.len() > MAX_POSITIONS {
+            candle_core::bail!("Sequenz zu lang: {} Symbole > {MAX_POSITIONS}", ids.len());
+        }
+        let input = Tensor::from_slice(ids, ids.len(), &self.device)?;
         let embedded = self
             .embedding
             .embedding(&input)?
             .unsqueeze(0)?
             .transpose(1, 2)?;
         let memory = self.encoder.forward(&embedded)?;
-        let max_steps = (ids.len() * 25 / 4).clamp(50, MAX_DECODER_STEPS);
+        let max_steps = (ids.len().saturating_mul(25) / 4).clamp(50, MAX_DECODER_STEPS);
         let mut rng = Rng::new(self.dropout_seed);
         let (mel, mel_lengths) = self.decoder.forward(&memory, max_steps, &mut rng)?;
         let mel = mel.add(&self.postnet.forward(&mel)?)?;

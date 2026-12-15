@@ -1,9 +1,10 @@
 //! Pins the hard-case stress-suite scores from `tests/data/`.
 //!
 //! RU requires `models/silero-v5-ru` with the generated `stress_dict.tsv`;
-//! UK requires `models/silero-v5-cis-base-nostress`; the mykyta_v2 score also
-//! requires `models/mykyta-v2/stress_dict.tsv`. Missing inputs skip the test
-//! unless `SILERO_REQUIRE_GOLDEN` is set.
+//! UK requires `models/silero-v5-cis-base-nostress`; the v5 dictionary test
+//! also requires `models/silero-v5-cis-base-nostress/stress_dict.tsv`, and the
+//! mykyta_v2 score requires `models/mykyta-v2/stress_dict.tsv`. Missing inputs
+//! skip the test unless `SILERO_REQUIRE_GOLDEN` is set.
 
 use std::fs;
 use std::io::Write;
@@ -84,6 +85,30 @@ fn score(cases: &[Case], lines: &[String]) -> (usize, Vec<String>) {
     (passed, errors)
 }
 
+fn cases(name: &str) -> Vec<Case> {
+    serde_json::from_str(&fs::read_to_string(suite(name)).expect("Suite ist lesbar"))
+        .expect("Suite ist gültiges JSON")
+}
+
+fn run_model(model: &Silero, cases: &[Case], name: &str, voice: &str, minimum: usize) {
+    let lines: Vec<String> = cases
+        .iter()
+        .map(|case| {
+            model
+                .accent_text(&case.text, voice)
+                .unwrap_or_else(|error| panic!("{}: {error}", case.id))
+        })
+        .collect();
+    let (passed, errors) = score(cases, &lines);
+    println!("{name}: {passed}/{} (mindestens {minimum})", cases.len());
+    assert!(
+        passed >= minimum,
+        "{name}: nur {passed}/{} betont, mindestens {minimum} erwartet; Fehler:\n{}",
+        cases.len(),
+        errors.join("\n")
+    );
+}
+
 fn run(dir: &str, name: &str, voice: &str, minimum: usize, needs_dict: bool) {
     if cfg!(debug_assertions) {
         skip("Test braucht --release (Modelllast)");
@@ -101,26 +126,9 @@ fn run(dir: &str, name: &str, voice: &str, minimum: usize, needs_dict: bool) {
         ));
         return;
     }
-    let cases: Vec<Case> =
-        serde_json::from_str(&fs::read_to_string(suite(name)).expect("Suite ist lesbar"))
-            .expect("Suite ist gültiges JSON");
+    let cases = cases(name);
     let model = Silero::load_with_device(&dir, &Device::Cpu).expect("Modell lädt");
-    let lines: Vec<String> = cases
-        .iter()
-        .map(|case| {
-            model
-                .accent_text(&case.text, voice)
-                .unwrap_or_else(|error| panic!("{}: {error}", case.id))
-        })
-        .collect();
-    let (passed, errors) = score(&cases, &lines);
-    println!("{name}: {passed}/{} (mindestens {minimum})", cases.len());
-    assert!(
-        passed >= minimum,
-        "{name}: nur {passed}/{} betont, mindestens {minimum} erwartet; Fehler:\n{}",
-        cases.len(),
-        errors.join("\n")
-    );
+    run_model(&model, &cases, name, voice, minimum);
 }
 
 #[test]
@@ -146,12 +154,40 @@ fn uk_hard_suite_keeps_45_of_60() {
 }
 
 #[test]
-fn mykyta_hard_suite_keeps_57_of_60_with_dictionary() {
+fn mykyta_hard_suite_keeps_60_of_60_with_dictionary() {
     run(
         "models/mykyta-v2",
         "stress_hard60_uk.json",
         "mykyta",
-        57,
+        60,
         true,
     );
+}
+
+#[test]
+fn uk_v5_hard_suite_keeps_60_of_60_with_attached_dictionary() {
+    if cfg!(debug_assertions) {
+        skip("Test braucht --release (Modelllast)");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v5-cis-base-nostress");
+    if !dir.is_dir() {
+        skip(&format!("{} fehlt", dir.display()));
+        return;
+    }
+    let dictionary = dir.join("stress_dict.tsv");
+    if !dictionary.is_file() {
+        skip(&format!(
+            "{} fehlt; scripts/export_stress_dict.py erzeugt sie",
+            dictionary.display()
+        ));
+        return;
+    }
+    let tsv = fs::read_to_string(&dictionary).expect("stress_dict.tsv ist lesbar");
+    let cases = cases("stress_hard60_uk.json");
+    let model = Silero::load_with_device(&dir, &Device::Cpu)
+        .expect("Modell lädt")
+        .with_ukrainian_dictionary(&tsv)
+        .expect("Wörterbuch wird angehängt");
+    run_model(&model, &cases, "stress_hard60_uk.json", "ukr_igor", 60);
 }

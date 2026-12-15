@@ -96,7 +96,8 @@ def v4_stages(
     dur = torch.round(dur)
     dur = torch.round(dur / durs_rate)
     pitch_raw = tsm.pitch_predictor(sequence, sp_ids, mask, 1.0)
-    pitch = tsm.update_pitch_coef(pitch_raw, pitch_coefs, sp_ids)
+    # `update_pitch_coef` mutiert sein Argument; der Golden braucht den Rohwert.
+    pitch = tsm.update_pitch_coef(pitch_raw.clone(), pitch_coefs, sp_ids)
     mel = tsm.tacotron(sequence, sp_ids, mask, dur, pitch)
     audio = tsm.vocoder(mel, 48000, 0.0, True).reshape(-1)
     reference = model.apply_tts(

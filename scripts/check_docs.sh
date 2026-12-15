@@ -35,9 +35,17 @@ done
 for s in $(rg -oN --no-filename '`(Silero::)?[A-Za-z_]+(\(\))?`' $DOCS | tr -d '`' | sed 's/^Silero:://; s/()$//' | rg '^([A-Z][a-z]+[A-Za-z]+|[a-z]+_[a-z_]+)$' | sort -u); do
   skip "$s" || rg -q -w "$s" src tests examples benches scripts wasm Cargo.toml Makefile || miss "symbol $s"
 done
-# Cargo features
-for f in $(rg -oN --no-filename 'features? `?[a-z,-]+' $DOCS | rg -o '[a-z][a-z-]+' | rg -v '^features?$' | sort -u); do
-  rg -q "^$f *=" Cargo.toml || [ "$f" = default ] || true
+# Cargo features named in `--features a,b`, `feature = "x"` or "`x` feature".
+for f in $(rg -oN --no-filename -e '--features[= ][a-z0-9_,-]+' $DOCS \
+    | sed -E 's/^--features[= ]//' | tr ',' '\n' | sort -u); do
+  [ "$f" = default ] && continue
+  rg -q "^$f *=" Cargo.toml || miss "feature $f"
+done
+for f in $(rg -oN --no-filename -e 'feature[s]? = "[a-z0-9_-]+"' \
+    -e 'feature[s]? `[a-z0-9_-]+`' -e '`[a-z0-9_-]+` feature' $DOCS \
+    | rg -o '[a-z0-9][a-z0-9_-]*' | rg -v '^(feature|features)$' | sort -u); do
+  [ "$f" = default ] && continue
+  rg -q "^$f *=" Cargo.toml || miss "feature $f"
 done
 [ $fail -eq 0 ] && echo "docs OK"
 exit $fail

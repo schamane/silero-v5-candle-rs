@@ -185,7 +185,8 @@ def run_pipeline(part, tsm, sentence: str, voice: str):
     raw_dur = tsm.dur_predictor(sequence, speaker_ids, mask, 1.0, None)
     raw_pitch = tsm.pitch_predictor(sequence, speaker_ids, mask, 1.0)
     pitch_coefs = torch.ones(1, seq_len)
-    pitch = tsm.update_pitch_coef(raw_pitch, pitch_coefs, speaker_ids)
+    # `update_pitch_coef` mutiert sein Argument; der Golden braucht den Rohwert.
+    pitch = tsm.update_pitch_coef(raw_pitch.clone(), pitch_coefs, speaker_ids)
     dur = postprocess_durations(raw_dur)
 
     tacotron = tsm.tacotron

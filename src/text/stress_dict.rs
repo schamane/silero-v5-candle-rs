@@ -12,9 +12,10 @@ use std::path::Path;
 use crate::Result;
 use crate::error::{Error, io_at};
 use crate::text::accentor::is_vowel;
-use crate::text::accentor_uk::{VOWELS as UK_VOWELS, tokenize as tokenize_uk};
+use crate::text::accentor_uk::{VOWELS as UK_VOWELS, is_clitic, tokenize as tokenize_uk};
 
 /// Sortierte Wörterbuchzeilen als Byte-Offsets in `data`; kein `String` je Eintrag.
+#[derive(Debug)]
 pub(crate) struct StressDictionary {
     data: String,
     lines: Vec<u32>,
@@ -67,6 +68,9 @@ impl StressDictionary {
 
     /// Parst die Datei und validiert Sortierung, Eindeutigkeit und Vokalposition.
     fn parse_with(data: String, vowel: impl Fn(char) -> bool) -> Result<Self> {
+        if data.is_empty() {
+            return Err(Error::model_msg("stress_dict.tsv: Datei ist leer"));
+        }
         let mut lines = Vec::new();
         let mut offset = 0usize;
         let mut previous: Option<&str> = None;
@@ -82,6 +86,12 @@ impl StressDictionary {
             if word.is_empty() {
                 return Err(Error::model_msg(format!(
                     "stress_dict.tsv: leeres Wort in Zeile {}",
+                    line_no + 1
+                )));
+            }
+            if word.chars().any(char::is_uppercase) {
+                return Err(Error::model_msg(format!(
+                    "stress_dict.tsv: {word:?} ist nicht klein geschrieben (Zeile {})",
                     line_no + 1
                 )));
             }
@@ -142,12 +152,26 @@ impl StressDictionary {
     ///
     /// Die Satzzeichen und Bindestriche bleiben unverändert; Wörter mit einer
     /// vorhandenen `+`-Marke werden nicht angefasst. Der Aufrufer führt den Text
-    /// danach durch das v4-Textfrontend.
+    /// danach durch das Textfrontend oder den n-Gramm-Akzentor.
     pub(crate) fn accent_uk(&self, sentence: &[char]) -> Vec<char> {
+        self.accent_uk_with_clitics(sentence, false)
+    }
+
+    /// Wie [`StressDictionary::accent_uk`], aber lässt Klitika unmarkiert, wenn
+    /// `skip_clitics` gesetzt ist. Explizite Marken im Eingabetext bleiben auch
+    /// bei Klitika erhalten, weil sie vor dem Wörterbuch erkannt werden.
+    pub(crate) fn accent_uk_with_clitics(
+        &self,
+        sentence: &[char],
+        skip_clitics: bool,
+    ) -> Vec<char> {
         let tokens = tokenize_uk(sentence);
         let mut output = Vec::with_capacity(sentence.len());
         for (index, token) in tokens.iter().enumerate() {
-            if !token.process || token.clean.contains(&'+') {
+            if !token.process
+                || token.clean.contains(&'+')
+                || (skip_clitics && is_clitic(&token.clean))
+            {
                 output.extend(&token.raw);
                 continue;
             }
@@ -222,6 +246,25 @@ mod tests {
     }
 
     #[test]
+    fn ukrainian_dictionary_skips_clitics_only_when_requested() {
+        let dictionary = parsed_uk("або\t3\nвона\t4\n");
+        let text: Vec<char> = "вона або".chars().collect();
+        let default: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(default, "вон+а аб+о");
+        let skipped: String = dictionary
+            .accent_uk_with_clitics(&text, true)
+            .into_iter()
+            .collect();
+        assert_eq!(skipped, "вона або");
+        let explicit: Vec<char> = "вон+а або".chars().collect();
+        let kept: String = dictionary
+            .accent_uk_with_clitics(&explicit, true)
+            .into_iter()
+            .collect();
+        assert_eq!(kept, "вон+а або");
+    }
+
+    #[test]
     fn ukrainian_dictionary_handles_hyphen_parts_and_apostrophes() {
         let dictionary = parsed_uk("пуху\t2\nпір'я\t2\n");
         let text: Vec<char> = "пуху-пір’я та пірʼя".chars().collect();
@@ -283,6 +326,16 @@ mod tests {
         for data in ["столе\n", "столе\t0\n", "столе\t6\n", "столе\t2\n"] {
             assert!(
                 StressDictionary::parse_with(data.to_owned(), is_vowel).is_err(),
+                "{data:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_empty_and_uppercase_dictionaries() {
+        for data in ["", "Столе\t5\n", "рука\t3\n"] {
+            assert!(
+                StressDictionary::parse_with(data.to_owned(), |ch| UK_VOWELS.contains(ch)).is_err(),
                 "{data:?}"
             );
         }

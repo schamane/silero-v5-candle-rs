@@ -2,9 +2,9 @@
 
 The female production voice for Ukrainian is the native Piper model
 `uk_UA-tetiana-high`, run as a sidecar process. It is not part of the Rust
-crate, not a WASM module and not a VITS port: `scripts/piper_uk.sh` converts
-the repository's stress syntax, calls the external Piper executable and
-resamples the audio.
+crate, not a WASM module and not a VITS port: `scripts/piper_uk.sh` and the
+`silero` CLI backend (`--engine piper`) convert the repository's stress syntax,
+call the external Piper executable and resample the audio to 48 kHz.
 
 ## Why Piper
 
@@ -63,6 +63,44 @@ exits with status 2 when the model or the runtime is missing.
 
 ## Usage
 
+### `silero` CLI backend
+
+The `silero` binary can run Piper directly, without a separate shell script:
+
+```sh
+cargo run --release --bin silero -- \
+    --engine piper --out out.wav -- "Я любл+ю нос+ити в+оду."
+# or, for an already built binary:
+target/release/silero --engine piper --out out.wav -- "Я любл+ю нос+ити в+оду."
+```
+
+Options:
+
+- `--engine silero|piper` — backend; default `silero`. `--engine piper` does
+  not load any Silero model.
+- `--out FILE` — required output WAV (48 kHz, mono, 16-bit).
+- `--model DIR` — directory containing `tetiana.onnx` and
+  `tetiana.onnx.json`; default `models/piper-tetiana` for `--engine piper`.
+- `--piper BIN` — Piper executable; default `$PIPER_BIN` or `piper`.
+- `--` — end of options, so text may start with a dash.
+- `--help` — usage.
+- `--voice` and `--device` are Silero-only and are rejected with
+  `--engine piper` (instead of being silently ignored).
+
+The text arguments are joined with spaces. The CLI validates that both model
+files exist before starting Piper and prints install/download commands when
+they are missing. It runs Piper with stdin set to the converted text plus a
+newline and args `-m DIR/tetiana.onnx -c DIR/tetiana.onnx.json -f TMP.wav`
+(no shell, no text interpolation), captures Piper's status and stderr, and
+removes the temporary directory after success or failure. The 16-bit mono PCM
+WAV is parsed (extra chunks allowed) and resampled to 48 kHz in pure Rust with
+Catmull-Rom interpolation and clamped edges (input rates above 48 kHz are
+rejected rather than aliased), then written with the crate's WAV writer. Unlike
+`scripts/piper_uk.sh`, the CLI always produces 48 kHz and does not depend on
+`afconvert` or `ffmpeg`.
+
+### `scripts/piper_uk.sh`
+
 ```sh
 scripts/piper_uk.sh --out out.wav -- "Я любл+ю нос+ити в+оду."
 ```
@@ -78,6 +116,11 @@ Options:
 
 The text arguments are joined with spaces. With no text argument, stdin is
 read. `make piper-uk` renders one sample sentence to `listening/piper-uk.wav`.
+
+The script and the CLI backend implement the same stress conversion, default
+model layout and Piper invocation. The script remains the stdin-capable
+wrapper and the target of `make piper-uk`; the CLI backend integrates Piper
+into the `silero` binary and replaces `afconvert` with built-in resampling.
 
 If Piper is installed through `uv run` rather than `uv tool install`, wrap it:
 
@@ -107,8 +150,11 @@ The output of the script is plain text only; no SSML is produced.
 ## Sample rate: 22050 → 48000 Hz
 
 The model is 22050 Hz. The repository contract is 48 kHz mono 16-bit WAV
-(SPEC R-TTS-31/R-TTS-32), so after Piper writes a temporary WAV the script
-resamples with `afconvert` when it is available (macOS):
+(SPEC R-TTS-31/R-TTS-32), so the `silero --engine piper` backend parses
+Piper's WAV and resamples it to 48 kHz in pure Rust with deterministic
+Catmull-Rom interpolation and clamped edges (48 kHz input is passed through).
+
+The shell script resamples with `afconvert` when it is available (macOS):
 
 ```sh
 afconvert -f WAVE -d LEI16@48000 -c 1 tmp.wav out.wav
@@ -121,10 +167,11 @@ script warns that the output is 22050 Hz. Use `ffmpeg -i in.wav -ar 48000
 ## Relationship to the Rust/WASM paths
 
 This is a native-only sidecar. The WASM bridge cannot spawn a process and does
-not include Piper; the Rust crate does not depend on it. Everything else in the
-repository (Silero v5, the `v4_ua` export, `mykyta_v2`) is unchanged. The
-script is an optional convenience for producing female Ukrainian audio, not a
-new model backend.
+not include Piper; the Rust library crate does not depend on Piper and exposes
+no Piper API. Only the `silero` CLI binary launches the external process.
+Everything else in the repository (Silero v5, the `v4_ua` export, `mykyta_v2`)
+is unchanged. Piper is an optional backend for producing female Ukrainian
+audio, not a new built-in model backend.
 
 ## Verification
 
@@ -135,4 +182,13 @@ PIPER_BIN=/tmp/piper-wrapper scripts/piper_uk.sh \
     --model /tmp/piper-tetiana --out /tmp/piper-smoke.wav \
     -- "Я любл+ю нос+ити в+оду."
 afinfo /tmp/piper-smoke.wav   # expect 48000 Hz, 1 ch, Int16, > 0.5 s
+```
+
+The same smoke check through the CLI backend:
+
+```sh
+PIPER_BIN=/tmp/piper-wrapper target/release/silero --engine piper \
+    --model /tmp/piper-tetiana --out /tmp/piper-cli-smoke.wav \
+    -- "Я любл+ю нос+ити в+оду."
+afinfo /tmp/piper-cli-smoke.wav  # expect 48000 Hz, 1 ch, Int16, > 0.5 s
 ```

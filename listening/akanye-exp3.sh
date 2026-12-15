@@ -16,7 +16,7 @@ tmp=target/akanye-exp3
 
 # Zielwort je Datei; das + markiert die Betonung.
 text_pre='Нос+ити.'       # о vor der Betonung
-text_post='Хол+одну.'     # zweites о nach der Betonung
+text_post='Х+олодно.'     # erstes о betont, zweites о nach der Betonung
 text_stressed='В+оду.'    # erstes о betont
 text_final='Молок+о.'     # letztes о betont, davor zwei о
 
@@ -56,7 +56,7 @@ synth "$blind/E3-D.wav" "$text_final"
 printf 'code\tmodel\tvoice\tposition\tword\ttext\n' > "$map"
 {
     printf 'E3-A\t%s\t%s\t%s\t%s\t%s\n' "$model" mykyta "pretonic" "нос+ити" "$text_pre"
-    printf 'E3-B\t%s\t%s\t%s\t%s\t%s\n' "$model" mykyta "posttonic" "хол+одну" "$text_post"
+    printf 'E3-B\t%s\t%s\t%s\t%s\t%s\n' "$model" mykyta "posttonic" "х+олодно" "$text_post"
     printf 'E3-C\t%s\t%s\t%s\t%s\t%s\n' "$model" mykyta "stressed" "в+оду" "$text_stressed"
     printf 'E3-D\t%s\t%s\t%s\t%s\t%s\n' "$model" mykyta "pretonic+stressed-final" "молок+о" "$text_final"
 } >> "$map"
@@ -69,7 +69,7 @@ Vier Wörter derselben Stimme (v4_ua mykyta), nur die betonten Vokale sind
 markiert. Jede Datei enthält genau eines dieser Wörter:
 
   нос+ити    (Ziel: das о vor der Betonung)
-  хол+одну   (Ziel: das zweite о nach der Betonung)
+  х+олодно   (Ziel: das zweite о nach der Betonung)
   в+оду      (Ziel: das erste, betonte о)
   молок+о    (Ziel: das letzte, betonte о; davor zwei unbetonte о)
 

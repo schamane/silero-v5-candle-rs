@@ -110,8 +110,15 @@ def main() -> None:
         "punkt_symbols": [int(x) for x in tsm.punkt_symbols],
         "point_id": int(tsm.point_id),
         "comma_ids": [int(x) for x in tsm.comma_ids],
-        "accentor": {"lang": "ukr"},
     }
+    if all((OUT / name).is_file() for name in ("accentor.safetensors", "ngrams.txt")):
+        config["accentor"] = {"lang": "ukr"}
+    else:
+        print(
+            "hinweis: kein Akzentor in models/silero-v5-cis-base-nostress; "
+            "scripts/export_accentor_uk.py ausführen",
+            file=sys.stderr,
+        )
     (OUT / "config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

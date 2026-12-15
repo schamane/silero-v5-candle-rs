@@ -152,9 +152,15 @@ Reduktion von der Position relativ zur Betonung abhängt. Vier Wörter, je eine
 Datei, nur die betonten Vokale markiert:
 
 - `нос+ити` — Ziel: `о` **vor** der Betonung,
-- `хол+одну` — Ziel: zweites `о` **nach** der Betonung,
+- `Х+олодно` — Ziel: zweites `о` **nach** der Betonung,
 - `в+оду` — Ziel: erstes, **betontes** `о`,
 - `молок+о` — Ziel: letztes, **betontes** `о`, davor zwei unbetonte `о`.
+
+**Korrektur:** Die ursprüngliche E3-B-Aufnahme nutzte `хол+одну`; dort liegt die
+Betonung auf dem zweiten `о`, das Ziel-`о` war also betont und nicht posttonisch.
+Der Generator verwendet jetzt `Х+олодно` (Betonung auf dem ersten `о`). Die
+unten dokumentierte E3-B-Hörnote bezieht sich auf die alte Aufnahme und muss
+für die posttonische Form neu erhoben werden.
 
 **Parameter:** `models/silero-v4-ua`, Stimme `mykyta`, kein
 `stress_dict.tsv`; CPU; 48 kHz mono 16-bit.

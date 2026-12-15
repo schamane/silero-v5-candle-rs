@@ -1,5 +1,8 @@
 //! `silero`: WAV aus beliebig langem Text (`synthesize_text`), zum Anhören und für Messungen.
 
+#[path = "silero/piper.rs"]
+mod piper;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -7,20 +10,34 @@ use std::time::Instant;
 use silero_v5_candle::{DeviceChoice, Error, Result, Silero, write_wav};
 
 const DEFAULT_MODEL: &str = "models/silero-v5-ru";
+const DEFAULT_PIPER_MODEL: &str = "models/piper-tetiana";
 const DEFAULT_VOICE: &str = "baya";
 const USAGE: &str = "\
-usage: silero --out DATEI [--model VERZEICHNIS] [--voice NAME] [--device GERÄT] [--] TEXT...
+usage: silero --out DATEI [--engine silero|piper] [--model VERZEICHNIS] [--voice NAME] [--device GERÄT] [--piper BIN] [--] TEXT...
 
 Synthetisiert TEXT zu einer WAV-Datei (16 Bit, 48 kHz, mono).
 
 Optionen:
   --out DATEI           WAV-Datei, die geschrieben wird (Pflicht)
-  --model VERZEICHNIS   Modellverzeichnis (Standard: models/silero-v5-ru)
-  --voice NAME          Stimme, etwa baya (Standard: baya)
-  --device GERÄT        auto, cpu oder metal (Standard: $SILERO_DEVICE, sonst auto)
+  --engine ENGINE       silero oder piper (Standard: silero)
+  --model VERZEICHNIS   Modellverzeichnis (Standard: models/silero-v5-ru; mit --engine piper: models/piper-tetiana)
+  --voice NAME          Stimme, etwa baya (nur silero; Standard: baya)
+  --device GERÄT        auto, cpu oder metal (nur silero; Standard: $SILERO_DEVICE, sonst auto)
+  --piper BIN           Piper-Programm (nur piper; Standard: $PIPER_BIN, sonst piper)
   --help                diese Hilfe anzeigen
   --                    beendet die Optionen; danach darf TEXT mit -- beginnen
+
+Mit --engine piper wird das externe Programm Piper mit DIR/tetiana.onnx und
+DIR/tetiana.onnx.json aufgerufen; `+` vor Vokalen wird zu U+0301, die Ausgabe
+auf 48 kHz umgerechnet. --voice und --device sind dann nicht erlaubt.
 ";
+
+/// Welcher Backend-Pfad den Text synthetisiert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    Silero,
+    Piper,
+}
 
 /// Was der Aufruf tun soll.
 enum Command {
@@ -34,6 +51,8 @@ struct Request {
     out: PathBuf,
     text: String,
     device: DeviceChoice,
+    engine: Engine,
+    piper_bin: String,
 }
 
 fn main() -> ExitCode {
@@ -59,6 +78,14 @@ fn run() -> Result<()> {
         }
         Command::Synthesize(request) => request,
     };
+    if request.engine == Engine::Piper {
+        return piper::synthesize(
+            &request.piper_bin,
+            &request.dir,
+            &request.out,
+            &request.text,
+        );
+    }
     let start = Instant::now();
     let model = Silero::load_with_choice(&request.dir, request.device)?;
     let sample_rate = model.sample_rate();
@@ -91,9 +118,19 @@ fn parse_args<I>(args: I) -> Result<Command>
 where
     I: IntoIterator<Item = String>,
 {
+    let piper_default = env_piper_bin();
+    parse_args_with(args, &piper_default)
+}
+
+fn parse_args_with<I>(args: I, default_piper: &str) -> Result<Command>
+where
+    I: IntoIterator<Item = String>,
+{
     let mut args = args.into_iter();
-    let mut dir = PathBuf::from(DEFAULT_MODEL);
-    let mut voice = DEFAULT_VOICE.to_string();
+    let mut engine = Engine::Silero;
+    let mut model = None;
+    let mut piper_bin = None;
+    let mut voice = None;
     let mut device = None;
     let mut out = None;
     let mut words = Vec::new();
@@ -104,8 +141,23 @@ where
                 words.extend(args.by_ref());
                 break;
             }
-            "--model" => dir = PathBuf::from(value(&mut args, "--model", "einen Pfad")?),
-            "--voice" => voice = value(&mut args, "--voice", "einen Namen")?,
+            "--engine" => {
+                let value = value(&mut args, "--engine", "silero oder piper")?;
+                engine = match value.as_str() {
+                    "silero" => Engine::Silero,
+                    "piper" => Engine::Piper,
+                    other => {
+                        return Err(Error::Input(format!(
+                            "unbekannte Engine {other} (erwartet silero oder piper)"
+                        )));
+                    }
+                };
+            }
+            "--model" => model = Some(PathBuf::from(value(&mut args, "--model", "einen Pfad")?)),
+            "--piper" => {
+                piper_bin = Some(value(&mut args, "--piper", "eine ausführbare Datei")?);
+            }
+            "--voice" => voice = Some(value(&mut args, "--voice", "einen Namen")?),
             "--device" => device = Some(value(&mut args, "--device", "ein Gerät")?.parse()?),
             "--out" => out = Some(PathBuf::from(value(&mut args, "--out", "einen Pfad")?)),
             flag if flag.starts_with("--") => {
@@ -119,17 +171,61 @@ where
     if text.trim().is_empty() {
         return Err(Error::Input("text fehlt".into()));
     }
-    let device = match device {
-        Some(device) => device,
-        None => env_device()?,
-    };
-    Ok(Command::Synthesize(Request {
-        dir,
-        voice,
-        out,
-        text,
-        device,
-    }))
+    match engine {
+        Engine::Silero => {
+            if piper_bin.is_some() {
+                return Err(Error::Input(
+                    "--piper wird nur mit --engine piper unterstützt".into(),
+                ));
+            }
+            let dir = model.unwrap_or_else(|| PathBuf::from(DEFAULT_MODEL));
+            let voice = voice.unwrap_or_else(|| DEFAULT_VOICE.to_string());
+            let device = match device {
+                Some(device) => device,
+                None => env_device()?,
+            };
+            Ok(Command::Synthesize(Request {
+                dir,
+                voice,
+                out,
+                text,
+                device,
+                engine,
+                piper_bin: default_piper.to_owned(),
+            }))
+        }
+        Engine::Piper => {
+            if voice.is_some() {
+                return Err(Error::Input(
+                    "--voice wird mit --engine piper nicht unterstützt".into(),
+                ));
+            }
+            if device.is_some() {
+                return Err(Error::Input(
+                    "--device wird mit --engine piper nicht unterstützt".into(),
+                ));
+            }
+            let dir = model.unwrap_or_else(|| PathBuf::from(DEFAULT_PIPER_MODEL));
+            let piper_bin = piper_bin.unwrap_or_else(|| default_piper.to_owned());
+            Ok(Command::Synthesize(Request {
+                dir,
+                voice: DEFAULT_VOICE.to_string(),
+                out,
+                text,
+                device: DeviceChoice::Auto,
+                engine,
+                piper_bin,
+            }))
+        }
+    }
+}
+
+/// `PIPER_BIN` als Rückfall, wenn `--piper` fehlt.
+fn env_piper_bin() -> String {
+    std::env::var("PIPER_BIN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "piper".to_owned())
 }
 
 /// `SILERO_DEVICE` als Rückfall, wenn `--device` fehlt.
@@ -154,6 +250,22 @@ mod tests {
         match parse_args(args).expect("Argumente werden gelesen") {
             Command::Synthesize(request) => request,
             Command::Help => panic!("Hilfe statt Synthese"),
+        }
+    }
+
+    fn request_with_piper_env(args: &[&str], default_piper: &str) -> Request {
+        let args = args.iter().map(|arg| (*arg).to_owned());
+        match parse_args_with(args, default_piper).expect("Argumente werden gelesen") {
+            Command::Synthesize(request) => request,
+            Command::Help => panic!("Hilfe statt Synthese"),
+        }
+    }
+
+    fn input_error(args: &[&str]) -> String {
+        let owned = args.iter().map(|arg| (*arg).to_owned());
+        match parse_args_with(owned, "piper") {
+            Err(Error::Input(message)) => message,
+            _ => panic!("expected input error for {args:?}"),
         }
     }
 
@@ -183,5 +295,125 @@ mod tests {
             ),
             Err(Error::Input(_))
         ));
+    }
+
+    #[test]
+    fn defaults_to_silero_engine() {
+        let request = request_with_piper_env(&["--out", "out.wav", "Текст"], "piper");
+        assert_eq!(request.engine, Engine::Silero, "default engine");
+        assert_eq!(
+            request.dir,
+            PathBuf::from(DEFAULT_MODEL),
+            "silero model directory"
+        );
+        assert_eq!(request.voice, DEFAULT_VOICE, "silero default voice");
+    }
+
+    #[test]
+    fn parses_piper_engine_defaults_and_overrides() {
+        let request = request_with_piper_env(
+            &["--engine", "piper", "--out", "out.wav", "Текст"],
+            "fallback-piper",
+        );
+        assert_eq!(request.engine, Engine::Piper, "piper engine");
+        assert_eq!(
+            request.dir,
+            PathBuf::from(DEFAULT_PIPER_MODEL),
+            "piper default model directory"
+        );
+        assert_eq!(request.piper_bin, "fallback-piper", "PIPER_BIN default");
+        assert_eq!(request.text, "Текст", "text");
+        assert_eq!(request.out, PathBuf::from("out.wav"), "output path");
+
+        let request = request_with_piper_env(
+            &[
+                "--engine",
+                "piper",
+                "--model",
+                "/tmp/voice",
+                "--piper",
+                "/opt/piper",
+                "--out",
+                "out.wav",
+                "--",
+                "--kein-flag",
+                "Текст",
+            ],
+            "fallback-piper",
+        );
+        assert_eq!(
+            request.dir,
+            PathBuf::from("/tmp/voice"),
+            "explicit piper model directory"
+        );
+        assert_eq!(request.piper_bin, "/opt/piper", "explicit piper binary");
+        assert_eq!(
+            request.text, "--kein-flag Текст",
+            "text after -- keeps leading dashes"
+        );
+
+        let request = request_with_piper_env(
+            &["--engine", "silero", "--out", "out.wav", "Текст"],
+            "fallback-piper",
+        );
+        assert_eq!(request.engine, Engine::Silero, "explicit silero engine");
+    }
+
+    #[test]
+    fn rejects_unknown_engine_and_missing_values() {
+        let message = input_error(&["--out", "out.wav", "--engine", "espeak", "Текст"]);
+        assert!(
+            message.contains("espeak"),
+            "unknown engine message names the value: {message}"
+        );
+        for flag in [
+            "--engine", "--piper", "--model", "--voice", "--device", "--out",
+        ] {
+            let args = if flag == "--out" {
+                vec![flag]
+            } else {
+                vec!["--out", "out.wav", flag]
+            };
+            let message = input_error(&args);
+            assert!(
+                message.contains(flag) && message.contains("braucht"),
+                "missing value for {flag}: {message}"
+            );
+        }
+        let message = input_error(&["--piper", "piper", "--out", "out.wav", "Текст"]);
+        assert!(
+            message.contains("--engine piper"),
+            "piper flag without piper engine: {message}"
+        );
+    }
+
+    #[test]
+    fn piper_rejects_silero_only_options() {
+        let message = input_error(&[
+            "--engine",
+            "piper",
+            "--voice",
+            "baya",
+            "--out",
+            "out.wav",
+            "Текст",
+        ]);
+        assert!(
+            message.contains("--voice"),
+            "voice rejected for piper: {message}"
+        );
+        let message = input_error(&[
+            "--engine",
+            "piper",
+            "--device",
+            "cpu",
+            "--out",
+            "out.wav",
+            "Текст",
+        ]);
+        assert!(
+            message.contains("--device"),
+            "device rejected for piper: {message}"
+        );
     }
 }

@@ -96,7 +96,12 @@ pub(crate) struct TacotronOutput {
 }
 
 pub(crate) fn length_regulate(x: &Tensor, dur: &[u32]) -> Result<Tensor> {
-    let total: usize = dur.iter().map(|d| *d as usize).sum();
+    let total = dur
+        .iter()
+        .try_fold(0usize, |total, count| total.checked_add(*count as usize));
+    let Some(total) = total else {
+        candle_core::bail!("LengthRegulator: Dauer-Summe läuft über");
+    };
     let mut indices = Vec::with_capacity(total);
     for (index, count) in dur.iter().enumerate() {
         for _ in 0..*count {
@@ -206,7 +211,9 @@ impl Acoustic {
         }
         let dur_raw = self.predictors.durations(ids, speaker_id)?;
         let dur = postprocess_durations(&dur_raw, 1.0, self.architecture)?;
-        let frames: usize = dur.iter().map(|d| *d as usize).sum();
+        let frames = dur
+            .iter()
+            .fold(0usize, |total, count| total.saturating_add(*count as usize));
         if frames > MAX_POSITIONS {
             candle_core::bail!("Audio zu lang: {frames} Frames > {MAX_POSITIONS}");
         }
@@ -294,15 +301,12 @@ mod tests {
         assert_eq!(config.architecture(), Architecture::V4Ua);
         assert_eq!(config.architecture().mel_bins(), 128);
 
-        // SAFETY: Die Golden-Dateien werden während des Mappings nicht verändert.
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(
-                std::slice::from_ref(&weights),
-                DType::F32,
-                &Device::Cpu,
-            )
-            .expect("v4_ua-Gewichte mappen")
-        };
+        let vb = VarBuilder::from_buffered_safetensors(
+            std::fs::read(&weights).expect("v4_ua-Gewichte lesbar"),
+            DType::F32,
+            &Device::Cpu,
+        )
+        .expect("v4_ua-Gewichte mappen");
         let vocoder = HifiGan::load(vb.clone().pp("vocoder")).expect("v4_ua vocoder lädt");
         let acoustic =
             Acoustic::load(vb, &Device::Cpu, &config).expect("v4_ua akustisches Modell lädt");

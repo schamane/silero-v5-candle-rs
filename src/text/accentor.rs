@@ -97,16 +97,32 @@ impl Accentor {
         let exceptions_path = dir.join("exceptions.tsv");
         let text = std::fs::read_to_string(&exceptions_path).map_err(io_at(exceptions_path))?;
         for (line_no, line) in text.lines().enumerate() {
+            let line_no = line_no + 1;
             let mut parts = line.split('\t');
-            let word = parts.next().unwrap_or("");
-            let stress = parts.next().and_then(|v| v.parse::<i32>().ok());
-            let yo = parts.next().and_then(|v| v.parse::<i32>().ok());
-            if let (false, Some(stress), Some(yo)) = (word.is_empty(), stress, yo)
-                && exceptions.insert(word.to_string(), (stress, yo)).is_some()
-            {
+            let (Some(word), Some(stress_text), Some(yo_text), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
                 return Err(Error::model_msg(format!(
-                    "exceptions.tsv: doppeltes Wort {word:?} in Zeile {}",
-                    line_no + 1
+                    "exceptions.tsv: Zeile {line_no} hat nicht das Format wort<TAB>stress<TAB>yo"
+                )));
+            };
+            if word.is_empty() {
+                return Err(Error::model_msg(format!(
+                    "exceptions.tsv: leeres Wort in Zeile {line_no}"
+                )));
+            }
+            let parse = |value: &str, label: &str| -> Result<i32> {
+                value.parse::<i32>().map_err(|_| {
+                    Error::model_msg(format!(
+                        "exceptions.tsv: ungültiges {label} {value:?} in Zeile {line_no}"
+                    ))
+                })
+            };
+            let stress = parse(stress_text, "stress")?;
+            let yo = parse(yo_text, "yo")?;
+            if exceptions.insert(word.to_string(), (stress, yo)).is_some() {
+                return Err(Error::model_msg(format!(
+                    "exceptions.tsv: doppeltes Wort {word:?} in Zeile {line_no}"
                 )));
             }
         }
@@ -386,6 +402,11 @@ fn get_positions(
     (stress_positions, yo_positions, num_vowels, first_vowel_pos)
 }
 
+/// Buchstabe, den `Accentor::tokenize` in `Token::clean` behält.
+fn is_russian_letter(ch: char) -> bool {
+    matches!(ch, 'а'..='я' | 'ё' | 'А'..='Я' | 'Ё')
+}
+
 fn accentuate_exception(
     word: &[char],
     exc_stress: i32,
@@ -393,22 +414,31 @@ fn accentuate_exception(
     have_stress: bool,
 ) -> Vec<char> {
     if have_stress {
-        let stress_positions: Vec<usize> = word
-            .iter()
-            .enumerate()
-            .filter(|(_, ch)| **ch == '+')
-            .map(|(index, _)| index)
-            .collect();
-        let mut accentuated: Vec<char> = word.iter().copied().filter(|ch| *ch != '+').collect();
-        if exc_yo >= 0 && stress_positions.contains(&((exc_yo + 1) as usize)) {
-            let pos = exc_yo as usize;
-            if pos < accentuated.len() {
-                accentuated[pos] = if accentuated[pos].is_lowercase() {
-                    'ё'
-                } else {
-                    'Ё'
-                };
+        let mut accentuated = Vec::with_capacity(word.len());
+        let mut stress_positions = Vec::new();
+        let mut clean_positions = Vec::new();
+        let mut stressed_clean_positions = Vec::new();
+        for (index, ch) in word.iter().copied().enumerate() {
+            if ch == '+' {
+                stress_positions.push(index);
+                stressed_clean_positions.push(clean_positions.len());
+            } else {
+                if is_russian_letter(ch) {
+                    clean_positions.push(accentuated.len());
+                }
+                accentuated.push(ch);
             }
+        }
+        if exc_yo >= 0
+            && stressed_clean_positions.contains(&(exc_yo as usize))
+            && let Some(&pos) = clean_positions.get(exc_yo as usize)
+            && matches!(accentuated[pos], 'е' | 'Е')
+        {
+            accentuated[pos] = if accentuated[pos].is_lowercase() {
+                'ё'
+            } else {
+                'Ё'
+            };
         }
         for position in stress_positions {
             if position <= accentuated.len() {
@@ -417,13 +447,23 @@ fn accentuate_exception(
         }
         accentuated
     } else {
+        let clean_positions: Vec<usize> = word
+            .iter()
+            .enumerate()
+            .filter(|(_, ch)| is_russian_letter(**ch))
+            .map(|(index, _)| index)
+            .collect();
         let mut raw = word.to_vec();
-        if exc_yo >= 0 && (exc_yo as usize) < raw.len() {
-            let pos = exc_yo as usize;
+        if exc_yo >= 0
+            && let Some(&pos) = clean_positions.get(exc_yo as usize)
+            && matches!(raw[pos], 'е' | 'Е')
+        {
             raw[pos] = if raw[pos].is_lowercase() { 'ё' } else { 'Ё' };
         }
-        if exc_stress >= 0 && (exc_stress as usize) <= raw.len() {
-            raw.insert(exc_stress as usize, '+');
+        if exc_stress >= 0
+            && let Some(&pos) = clean_positions.get(exc_stress as usize)
+        {
+            raw.insert(pos, '+');
         }
         raw
     }
@@ -449,5 +489,33 @@ mod tests {
         }
         assert_eq!(checked_stress("он"), None);
         assert_eq!(checked_stress("они-то"), None);
+    }
+
+    #[test]
+    fn exception_yo_survives_explicit_stress() {
+        let word: Vec<char> = "ч+ерного".chars().collect();
+        let accented = accentuate_exception(&word, 1, 1, true);
+        assert_eq!(
+            accented.iter().collect::<String>(),
+            "ч+ёрного",
+            "ё an der markierten Stelle auch bei vorhandenem +"
+        );
+        let upper: Vec<char> = "Ч+ЕРНОГО".chars().collect();
+        let accented = accentuate_exception(&upper, 1, 1, true);
+        assert_eq!(accented.iter().collect::<String>(), "Ч+ЁРНОГО");
+    }
+
+    #[test]
+    fn exception_positions_ignore_leading_punctuation() {
+        let word: Vec<char> = "!его".chars().collect();
+        let accented = accentuate_exception(&word, 2, -1, false);
+        assert_eq!(
+            accented.iter().collect::<String>(),
+            "!ег+о",
+            "+ muss vor dem Vokal von его stehen, nicht vor dem Konsonanten"
+        );
+        let word: Vec<char> = "!ч+ерного".chars().collect();
+        let accented = accentuate_exception(&word, 1, 1, true);
+        assert_eq!(accented.iter().collect::<String>(), "!ч+ёрного");
     }
 }

@@ -108,6 +108,15 @@ the 60-sentence stress benchmark it raises the Rust accentor from 331/335 to
 335/335 and from 56/60 to 60/60 exact sentences. The source data is CC BY-SA 4.0;
 the file is not part of the repo.
 
+The Ukrainian v5 accentor (`v5_cis_base_nostress`, and `v5_cis_ext` with a
+bundled accentor) also reads an optional `stress_dict.tsv` from the package
+directory, or one attached with `Silero::with_ukrainian_dictionary`. Its
+dictionary and four homograph context rules run before the n-gram heads; explicit
+`+` marks win and `load_reference` stays dictionary-free for the Python goldens.
+`StressOptions::skip_clitics` (default `false`) can leave the Ukrainian clitic list
+unmarked; pass it through `Silero::with_stress_options`. The default stays `false`
+so the Python parity goldens are unchanged.
+
 `Silero::accent_text(text, voice)` marks stress with `+` **before** the stressed
 vowel (`он+а`, `он+и`) and exposes the same stress stage without synthesizing
 audio, for A/B tests. Context homographs are handled where the
@@ -119,9 +128,10 @@ compounds, homographs, clitics) lives in `tests/data/stress_hard60.json` and sco
 60/60 with the dictionary. Context rules decide `двер+и` after a preposition,
 `прав+а` after a copula and plural `ст+ены` before a copula. A separate Ukrainian
 hard-case suite
-(`tests/data/stress_hard60_uk.json`, voice `ukr_igor`, 15 categories) scores 45/60;
-it exposes the missing dictionary/homograph layer of the Ukrainian n-gram accentor
-(A-149).
+(`tests/data/stress_hard60_uk.json`, voice `ukr_igor`, 15 categories) scores 46/60
+with the n-gram accentor alone and 60/60 with a `stress_dict.tsv` attached; the
+`mykyta_v2` path also scores 60/60 with the dictionary. The `автобус` case accepts
+the Wiktionary dictionary variant `авт+обус` alongside the gold `автоб+ус`.
 
 Both scores are reproducible and pinned by `tests/stress_hard.rs`:
 
@@ -200,18 +210,25 @@ dashes, which the original CIS filter used to drop.
 
 #### Female voice (Piper)
 
-The female Ukrainian voice is Piper `uk_UA-tetiana-high`, run as a native
-sidecar: it is not part of the crate or the WASM build. Put the model in
+The female Ukrainian voice is Piper `uk_UA-tetiana-high`, run as an external
+sidecar: the voice and Piper runtime are not redistributed, and the library and
+WASM paths do not invoke Piper. Put the model in
 `models/piper-tetiana/` (see [`docs/piper-voice.md`](docs/piper-voice.md)) and
 run:
 
 ```sh
 scripts/piper_uk.sh --out ukrainian-female.wav -- "Я любл+ю нос+ити в+оду."
+# or the native CLI backend (pure-Rust 48 kHz resampling, no afconvert):
+cargo run --release --bin silero -- --engine piper \
+    --out ukrainian-female.wav -- "Я любл+ю нос+ити в+оду."
 ```
 
-`+` marks become combining acute accents for Piper; `afconvert` lifts the
-22050 Hz model to 48 kHz. Install commands, licenses, the `make piper-uk`
-target and the 22050 Hz fallback are documented in
+The CLI `--engine piper` path takes `--piper BIN` (or `$PIPER_BIN`, default
+`piper`) and validates `DIR/tetiana.onnx` and `DIR/tetiana.onnx.json`; it converts
+`+` marks to combining acute accents, runs Piper as an external process without a
+shell, parses its 16-bit mono WAV and resamples to 48 kHz in pure Rust. The shell
+script remains available and uses `afconvert` when present. Install commands,
+licenses, the `make piper-uk` target and the 22050 Hz fallback are documented in
 [`docs/piper-voice.md`](docs/piper-voice.md).
 
 ### Experimental `v4_ua` export
@@ -266,19 +283,23 @@ The package's TorchScript prenet hardcodes dropout in inference. The Rust port
 replaces it with a fixed xorshift64* mask sequence (seed 1), so the output is
 deterministic; `scripts/mykyta_v2_golden.py` generates a reference with the
 same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.000107). The
-decoder is capped at `ids.len() * 25 / 4` frames (50–1000). CPU synthesis of
-1.88 s audio takes about 0.40 s on the M1 (RTF 0.216); Metal works (max.
-9.2e-5 difference) but is slower (3.49 s), so `DeviceChoice::Auto` stays on the
+decoder is capped at `ids.len() * 25 / 4` frames (50–1000). In the 2026-12-15
+benchmark, warm CPU synthesis of the short input took 0.45 s (RTF 0.241) and warm
+Metal 0.20 s (RTF 0.105); the first Metal synthesis in a fresh process pays
+~3.4 s load plus ~4.0 s shader compilation, so `DeviceChoice::Auto` stays on the
 CPU for `mykyta_v2` and only an explicit `metal` forces the GPU. The optional
 Ukrainian `stress_dict.tsv` is applied before the mykyta_v2 text frontend just
 like for v4_ua; explicit `+` marks win. Generate it with
 `scripts/export_stress_dict.py --lang uk ... models/mykyta-v2/stress_dict.tsv`
 or attach it to an already loaded model with
-`Silero::with_ukrainian_dictionary`. Mit dem generierten Wörterbuch erreicht
-die UK-Hard-Suite **57/60** statt 45/60. Vier Kontextregeln in
-`src/text/homographs_uk.rs` entscheiden `замок`, `мука`, `слова` und `книжки`
-nur bei eindeutigen Signalwörtern; sonst bleibt die Wörterbuchlesart. Details:
-[`docs/mykyta-v2-port.md`](docs/mykyta-v2-port.md).
+`Silero::with_ukrainian_dictionary`. With the generated dictionary the Ukrainian
+hard suite reaches **60/60** (46/60 without a dictionary). Four context rules in
+`src/text/homographs_uk.rs` decide `замок`, `мука`, `слова` and `книжки` only
+with unambiguous cue words; otherwise the dictionary reading stays. `accent_text`
+returns source-level lower-cased text preserving apostrophes and punctuation,
+while synthesis uses the filtered model alphabet. The parts/WASM API exposes
+`Silero::load_mykyta_v2_from_parts`, `loadV2` and `loadV2WithDictionary`.
+Details: [`docs/mykyta-v2-port.md`](docs/mykyta-v2-port.md).
 
 ### Ukrainian listening test
 
@@ -345,14 +366,18 @@ cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder,
 cargo test --release --test mykyta_lengths         # short/long bounds and chunk-boundary determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences
 cargo test --release --test accent_dictionary      # optional stress_dict.tsv + accent_text
+cargo test --release --test accentor_uk_dictionary # v5 UK dictionary, voice gating, stress options
+cargo test --release --test mykyta_source_accent    # source-level mykyta accent_text
 cargo test --release --test parallel               # synthesize_chunks vs synthesize_text, bit-identical
 cargo test --release --test metal_vs_cpu           # Metal against CPU audio (macOS, Metal)
 cargo test --release --test metal_concurrency      # concurrent synthesize on Metal (macOS, Metal)
 make test                                         # all tests, release build (goldens run)
 make test-debug                                   # all tests, debug build (goldens skip)
 make check-linux                                  # cargo check --lib for Linux; skips if the target is not installed
+make check-wasm                                   # cargo check for the wasm workspace; skips if the target is missing
+make audit                                        # cargo audit if installed; otherwise SKIP
 make lint-rust                                    # clippy, default, CPU and Accelerate paths
-make check                                        # lint + release tests on Metal, CPU and Accelerate
+make check                                        # lint + docs + Linux/wasm + audit + release tests
 ```
 
 Set `SILERO_REQUIRE_GOLDEN=1` to fail instead of skipping when the model is missing, and to make a debug build fail instead of skipping the golden test. Golden tests run on the default device (Metal on macOS); `--no-default-features` pins the CPU path; `--features accelerate` runs the CPU path through Apple's BLAS. Compare the runs before changing tolerances. The golden test files are gated with `#![cfg(feature = "test-util")]`; the repository enables the feature through its self dev-dependency, while a published crate lets Cargo drop that path-only dependency, so use `--features test-util` there.
@@ -480,22 +505,36 @@ Rohdaten: [docs/messungen-uk-rohdaten.json](docs/messungen-uk-rohdaten.json).
 Die ukrainischen Zahlen sind wegen Modell, Stimme und Texten nicht direkt mit den
 russischen oben vergleichbar.
 
+### All model families (2026-12-15)
+
+A comparable CPU/Metal measurement of `v5_ru`, `v4_ua` and `mykyta_v2` with
+`benches/sbench.rs` (short, long, parallel corpus; warm Metal and cold-start
+mykyta Metal) is in [docs/messungen-familien.md](docs/messungen-familien.md),
+with raw runs in
+[docs/messungen-familien-rohdaten.json](docs/messungen-familien-rohdaten.json).
+It also records that warm Metal is faster for `mykyta_v2`, while the first cold
+Metal synthesis pays the shader compilation and `DeviceChoice::Auto` therefore
+stays on the CPU.
+
 ## WebAssembly
 
 `wasm/` is a separate workspace with a `wasm-bindgen` bridge for the Ukrainian
-`v5_cis_base_nostress` and `v4_ua` exports. It reads the model files from byte
-buffers through `Silero::load_uk_from_parts` (v5) and
-`Silero::load_v4_ua_from_parts` (v4), splits the text with `split_chunks`, and
-synthesizes one chunk per `next_chunk` call so a worker can yield between
-chunks. The `loadV4WithDictionary(config, acoustic, dictionary)` helper also
-attaches a UTF-8 `stress_dict.tsv`; `loadV4` keeps the explicit-`+` path.
+`v5_cis_base_nostress`, `v4_ua` and `mykyta_v2` exports. It reads the model files
+from byte buffers through `Silero::load_uk_from_parts` (v5),
+`Silero::load_v4_ua_from_parts` (v4) and `Silero::load_mykyta_v2_from_parts`
+(mykyta_v2), splits the text with `split_chunks`, and synthesizes one chunk per
+`next_chunk` call so a worker can yield between chunks.
 
 For v5, the constructor takes config, acoustic, `istft_window.safetensors`,
-`accentor.safetensors` and `ngrams.txt`. For v4, use the static
-`UkSilero.loadV4(config, acoustic)` helper; it loads `config.json` and
-`acoustic.safetensors` directly. `UkSilero.loadV4WithDictionary(config,
-acoustic, dictionary)` additionally attaches a UTF-8 `stress_dict.tsv`.
-The constructor rejects v4 packages.
+`accentor.safetensors` and `ngrams.txt`; `loadUkWithDictionary(config, acoustic,
+istft_window, accentor, ngrams, dictionary)` additionally attaches a UTF-8
+`stress_dict.tsv`. For v4, use `loadV4(config, acoustic)` or
+`loadV4WithDictionary(config, acoustic, dictionary)`. For mykyta_v2 use
+`loadV2(config, acoustic)` or `loadV2WithDictionary(config, acoustic,
+dictionary)`. `hasAccentorFor(voice)` and `voices()` (JSON array) expose the
+accentor gating and speaker list; `prepare` rejects an unknown voice and a known
+voice for which a loaded language-gated accentor does not apply. The constructor
+rejects v4/mykyta packages.
 
 ```sh
 cargo build --manifest-path wasm/Cargo.toml \

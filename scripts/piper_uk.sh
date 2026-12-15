@@ -6,18 +6,23 @@ set -euo pipefail
 
 # bash 3.2 splits multibyte characters under the C locale, which would corrupt
 # Cyrillic during the stress conversion. Prefer a UTF-8 locale when available.
+utf8=0
 case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
-    *[Uu][Tt][Ff]*) ;;
-    *)
-        for candidate in C.UTF-8 en_US.UTF-8 en_US.utf8; do
-            if grep -qix "$candidate" <<<"$(locale -a 2>/dev/null)"; then
-                LC_ALL=$candidate
-                export LC_ALL
-                break
-            fi
-        done
-        ;;
+    *[Uu][Tt][Ff]*) utf8=1 ;;
 esac
+if ((!utf8)); then
+    for candidate in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+        if grep -qix "$candidate" <<<"$(locale -a 2>/dev/null)"; then
+            LC_ALL=$candidate
+            export LC_ALL
+            utf8=1
+            break
+        fi
+    done
+fi
+if ((!utf8)); then
+    echo "warning: no UTF-8 locale found; stress conversion may be wrong" >&2
+fi
 
 usage() {
     cat <<'EOF'

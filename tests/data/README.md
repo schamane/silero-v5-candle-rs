@@ -2,7 +2,8 @@
 
 `stress_hard60.json` and `stress_hard60_uk.json` contain the 60 Russian and
 60 Ukrainian hard-case sentences; `stress_hard60_results.json` and
-`stress_hard60_uk_results.json` contain the recorded results.
+`stress_hard60_uk_results.json` contain the recorded results; `accept` lists
+accepted stress variants for a target.
 `tests/corpus_uk.txt` contains the first 20 sentences of the Ukrainian suite
 and is covered by the same license.
 
@@ -24,6 +25,9 @@ CC BY-NC-SA 4.0 license.
 - The data is a selection, normalization and re-annotation of the sources;
   modifications are marked by the `gold`, `category`, `note` and `source`
   fields.
+- `u45` (`автобус`) additionally accepts the Wiktionary dictionary variant
+  `авт+обус` in its `accept` list; the gold `автоб+ус` remains from the
+  Ukrainian Wiktionary annotation.
 
 Attribution: Wiktionary contributors and the Silero Team for the upstream
 stress data.

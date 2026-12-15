@@ -1,0 +1,60 @@
+{
+ "meta": {
+  "date": "2026-12-15",
+  "machine": "Apple M1, 8 Kerne, 16 GiB",
+  "macos": "27.3",
+  "rustc": "1.100.1 (20ddd0171 2026-11-25)",
+  "candle": "0.11.1",
+  "version": "0.4.0",
+  "warmups_per_process": 2,
+  "runs_per_series": {
+   "ru": 5,
+   "v4": 5,
+   "mykyta_cpu": 5,
+   "mykyta_metal": 3
+  },
+  "commands": [
+   "SILERO_LANG=ru RUNS=5 cargo bench --bench sbench -- run <cpu|metal> short,long,corpus",
+   "SILERO_LANG=v4 RUNS=5 cargo bench --bench sbench -- run <cpu|metal> short,long,corpus",
+   "SILERO_LANG=mykyta RUNS=5 cargo bench --bench sbench -- run cpu short,long,corpus",
+   "SILERO_LANG=mykyta RUNS=3 cargo bench --bench sbench -- run metal short,long,corpus"
+  ],
+  "model_dirs": {
+   "ru": "models/silero-v5-ru mit stress_dict.tsv",
+   "v4": "models/silero-v4-ua mit stress_dict.tsv",
+   "mykyta": "models/mykyta-v2 mit stress_dict.tsv"
+  },
+  "inputs": {
+   "short_chars": 32,
+   "long_chars": 305,
+   "corpus": "erste 20 Zeilen von tests/corpus.txt bzw. tests/corpus_uk.txt, über synthesize_text"
+  },
+  "note": "Eine Serie pro Kombination aus Modell, Gerät und Eingabe; kein Lauf wurde verworfen. mykyta_v2 auf Metal wurde nur warm gemessen (zwei Aufwärmläufe); der erste Metal-Lauf in einem frischen Prozess bezahlt zusätzlich die Shader-Kompilierung."
+ },
+ "series": {
+  "ru": [
+   {"dev":"cpu","kind":"short","samples":102600,"runs_ms":[48.207,48.159125,49.494708,49.859375,47.878416]},
+   {"dev":"cpu","kind":"long","samples":1056600,"runs_ms":[435.525375,434.361667,429.621375,437.378083,435.9165]},
+   {"dev":"cpu","kind":"corpus","samples":2809800,"runs_ms":[371.066375,380.380375,383.201083,377.252833,379.808708]},
+   {"dev":"metal","kind":"short","samples":102600,"runs_ms":[9.737583,9.804792,10.065708,9.528917,10.004709]},
+   {"dev":"metal","kind":"long","samples":1056600,"runs_ms":[92.095417,90.079041,91.079667,91.709167,90.008708]},
+   {"dev":"metal","kind":"corpus","samples":2809800,"runs_ms":[180.016709,186.429709,187.093417,182.8025,179.161834]}
+  ],
+  "v4": [
+   {"dev":"cpu","kind":"short","samples":91800,"runs_ms":[57.677375,57.366833,56.746625,56.358,57.528959]},
+   {"dev":"cpu","kind":"long","samples":1108200,"runs_ms":[638.102625,641.86925,644.237292,643.565792,646.2635]},
+   {"dev":"cpu","kind":"corpus","samples":2910600,"runs_ms":[681.470875,683.441416,697.140833,691.692667,683.233458]},
+   {"dev":"metal","kind":"short","samples":91800,"runs_ms":[19.709625,20.412083,19.876125,20.393916,22.577917]},
+   {"dev":"metal","kind":"long","samples":1108200,"runs_ms":[264.62925,269.938292,276.773375,264.956791,265.646]},
+   {"dev":"metal","kind":"corpus","samples":2910600,"runs_ms":[638.751292,644.181792,651.488584,634.301625,646.235292]}
+  ],
+  "mykyta": [
+   {"dev":"cpu","kind":"short","samples":90000,"runs_ms":[452.146875,449.722417,449.151125,451.987583,452.227333]},
+   {"dev":"cpu","kind":"long","samples":600000,"runs_ms":[3379.5825,3409.914625,3414.886583,3380.651542,3762.079834]},
+   {"dev":"cpu","kind":"corpus","samples":2824200,"runs_ms":[6351.405125,6345.081041,6381.832459,6403.512042,6409.2535]},
+   {"dev":"metal","kind":"short","samples":90000,"runs_ms":[196.397166,196.756292,195.8735]},
+   {"dev":"metal","kind":"long","samples":600000,"runs_ms":[1466.627958,1446.90425,1459.639833]},
+   {"dev":"metal","kind":"corpus","samples":2824200,"runs_ms":[6368.855458,6348.221208,6347.608791]}
+  ]
+ }
+}

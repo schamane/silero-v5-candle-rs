@@ -63,9 +63,16 @@ fn write_pcm16(
     writer.write_all(&16u16.to_le_bytes())?; // Bits je Sample
     writer.write_all(b"data")?;
     writer.write_all(&data_len.to_le_bytes())?;
-    for sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-        writer.write_all(&value.to_le_bytes())?;
+    const SAMPLES_PER_BLOCK: usize = 1024;
+    let mut block = [0u8; SAMPLES_PER_BLOCK * 2];
+    for samples_chunk in samples.chunks(SAMPLES_PER_BLOCK) {
+        let mut end = 0;
+        for sample in samples_chunk {
+            let value = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            block[end..end + 2].copy_from_slice(&value.to_le_bytes());
+            end += 2;
+        }
+        writer.write_all(&block[..end])?;
     }
     Ok(())
 }

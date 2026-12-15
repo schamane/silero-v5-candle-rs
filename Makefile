@@ -1,6 +1,6 @@
 # Wiederholbare Prüfungen. `make lint-rust` ist der Torwächter, den die
 # README-Befehle verwenden.
-.PHONY: fmt lint-rust check-docs check-linux test test-debug test-release test-release-cpu test-release-accelerate listen-uk piper-uk check
+.PHONY: fmt lint-rust check-docs check-linux check-wasm audit test test-debug test-release test-release-cpu test-release-accelerate listen-uk piper-uk check
 
 fmt:
 	cargo fmt --all
@@ -16,6 +16,24 @@ check-linux:
 		cargo check --lib --locked --target x86_64-unknown-linux-gnu; \
 	else \
 		echo "SKIP: Ziel x86_64-unknown-linux-gnu nicht installiert"; \
+	fi
+
+# Wasm-Workspace-Check, nur wenn das Ziel installiert ist
+# (Installation: rustup target add wasm32-unknown-unknown).
+check-wasm:
+	@if rustup target list --installed | rg -qx wasm32-unknown-unknown; then \
+		cargo check --locked --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown; \
+	else \
+		echo "SKIP: Ziel wasm32-unknown-unknown nicht installiert (Installation: rustup target add wasm32-unknown-unknown)"; \
+	fi
+
+# Supply-Chain-Audit, nur wenn cargo-audit installiert ist
+# (Installation: cargo install cargo-audit --locked).
+audit:
+	@if command -v cargo-audit >/dev/null 2>&1; then \
+		cargo audit && cargo audit --file wasm/Cargo.lock; \
+	else \
+		echo "SKIP: cargo-audit nicht installiert (Installation: cargo install cargo-audit --locked)"; \
 	fi
 
 # Goldens brauchen --release (im Debug-Build übersprungen); daher ist das der Standard.
@@ -47,4 +65,4 @@ piper-uk:
 check-docs:
 	./scripts/check_docs.sh
 
-check: lint-rust check-docs check-linux test-release test-release-cpu test-release-accelerate
+check: lint-rust check-docs check-linux check-wasm audit test-release test-release-cpu test-release-accelerate
