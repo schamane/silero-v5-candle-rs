@@ -235,8 +235,9 @@ end-to-end. `models/mykyta-v2/` contains the 48-kHz export (130 MiB), config and
 a deterministic golden; `src/acoustic/tacotron2.rs`, `src/vocoder/hifigan_v2.rs`
 and `run_mykyta_v2` implement the pipeline. The TorchScript prenet hardcodes
 dropout in inference; the Rust port uses a fixed xorshift64* mask sequence
-(seed 1). Golden diff 0,000107; `mykyta_v2_metal_matches_cpu` covers Metal and
-`tests/mykyta_lengths.rs` covers the frame cap. An optional `stress_dict.tsv`
+(seed 176). Golden diff 0,005146 (tolerance 1e-2); `mykyta_v2_metal_matches_cpu`
+covers Metal (max. 4,59e-3) and `tests/mykyta_lengths.rs` covers the frame cap.
+An optional `stress_dict.tsv`
 is loaded before the mykyta_v2 text frontend (or attached with
 `Silero::with_ukrainian_dictionary`); explicit `+` marks win. With the
 dictionary plus four context rules in `src/text/homographs_uk.rs` the UK hard

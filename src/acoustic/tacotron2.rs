@@ -5,7 +5,8 @@
 //! LSTMCell-Decoder, Postnet und Mel-Ausgabe `[batch, 128, frames]`.
 //!
 //! Das TorchScript-Prenet ruft Dropout hart mit `training=True` auf; der Port
-//! lässt Dropout im Inferenzpfad weg und ist damit deterministisch.
+//! ersetzt ihn durch eine feste xorshift64*-Maskenfolge (Seed 176) und ist
+//! damit deterministisch.
 
 use candle_core::{DType, Device, Result, Tensor};
 use candle_nn::ops::{sigmoid, softmax};
@@ -24,7 +25,7 @@ const MAX_DECODER_STEPS: usize = 1000;
 const GATE_THRESHOLD: f32 = 0.5;
 const BATCH_NORM_EPS: f64 = 1e-5;
 const PRENET_DROPOUT: f32 = 0.5;
-const DEFAULT_DROPOUT_SEED: u64 = 1;
+const DEFAULT_DROPOUT_SEED: u64 = 176;
 
 /// Kleiner deterministischer xorshift64*-Generator für die Prenet-Dropout-Masken.
 struct Rng {

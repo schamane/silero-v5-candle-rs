@@ -280,14 +280,16 @@ cargo run --release --bin silero -- \
 ```
 
 The package's TorchScript prenet hardcodes dropout in inference. The Rust port
-replaces it with a fixed xorshift64* mask sequence (seed 1), so the output is
+replaces it with a fixed xorshift64* mask sequence (seed 176), so the output is
 deterministic; `scripts/mykyta_v2_golden.py` generates a reference with the
-same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.000107). The
-decoder is capped at `ids.len() * 25 / 4` frames (50–1000). In the 2026-12-15
-benchmark, warm CPU synthesis of the short input took 0.45 s (RTF 0.241) and warm
-Metal 0.20 s (RTF 0.105); the first Metal synthesis in a fresh process pays
-~3.4 s load plus ~4.0 s shader compilation, so `DeviceChoice::Auto` stays on the
-CPU for `mykyta_v2` and only an explicit `metal` forces the GPU. The optional
+same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.005146, tolerance
+1e-2); seed 176 was chosen after a final-pipeline listening comparison against
+the E7-D reference. The decoder is capped at `ids.len() * 25 / 4` frames
+(50–1000). In the 2026-12-15 benchmark (then seed 1), warm CPU synthesis of the
+short input took 0.45 s (RTF 0.241) and warm Metal 0.20 s (RTF 0.105); the first
+Metal synthesis in a fresh process pays ~3.4 s load plus ~4.0 s shader
+compilation, so `DeviceChoice::Auto` stays on the CPU for `mykyta_v2` and only
+an explicit `metal` forces the GPU. The optional
 Ukrainian `stress_dict.tsv` is applied before the mykyta_v2 text frontend just
 like for v4_ua; explicit `+` marks win. Generate it with
 `scripts/export_stress_dict.py --lang uk ... models/mykyta-v2/stress_dict.tsv`

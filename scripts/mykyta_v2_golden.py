@@ -6,7 +6,7 @@
 """Deterministic golden for the `mykyta_v2` Rust port.
 
 The TorchScript prenet hardcodes dropout with `training=True`.  The Rust port
-replaces it with a fixed xorshift64* mask sequence (seed 1).  This script runs
+replaces it with a fixed xorshift64* mask sequence (seed 176).  This script runs
 the package's encoder/decoder with the same masks and writes
 `models/mykyta-v2/golden/s1.safetensors`.
 
@@ -30,7 +30,7 @@ from torch.package import PackageImporter
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "models/mykyta-v2/golden"
 TEXT = "Я любл+ю нос+ити в+оду."
-SEED = 1
+SEED = 176
 MAX_STEPS = 150
 MASK = (1 << 64) - 1
 EXPECTED_SHA256 = "75d7428b8f355412aa1b6811f4e9d866022208347cbddf0f12659f8c158e3c50"
@@ -105,7 +105,7 @@ def main() -> None:
                 break
         mel = torch.stack(mels, 1).transpose(1, 2)
         mel = mel + tacotron.postnet(mel)
-        audio = model.model.vocoder(mel, 48000).squeeze(0).cpu()
+        audio = model.model.vocoder(mel, 48000).reshape(-1).cpu()
         audio = audio[: mel_lengths * 600]
         print(
             "frames",

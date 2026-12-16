@@ -30,7 +30,7 @@ getestet.
 | E4 | Ist der Gewinn v4-spezifisch oder reicht eine ext-Stimme? | fünf v5-CIS-ext-Stimmen ohne v4_ua, gleiche Marken | 5 | **abgeschlossen:** ext 2–3/5, keine erreicht v4_ua (5/5) |
 | E5 | Ist das v4-Timbre modellinhärent oder ein Portfehler? | v4_ua vs. Python-`mykyta_v2`-Referenz vs. vier ext-Stimmen, gleicher Satz | 6 | **abgeschlossen:** mykyta_v2 5/5; v4-Timbre 3/5, sehr synthetisch, Aussprache ok |
 | E6 | Ist der Rust-Port ohne Dropout brauchbar? | Rust vs. Python ohne Dropout vs. Original mit Dropout | 3 | **abgeschlossen:** A/B unbrauchbar, nur Original (C) gut |
-| E7 | Welcher deterministische Dropout-Seed klingt am besten? | drei Rust-Seeds plus Original-Referenz | 4 | **abgeschlossen:** Seed 1 gewinnt; Seed 6 verliert das erste Wort |
+| E7 | Welcher deterministische Dropout-Seed klingt am besten? | drei Rust-Seeds plus Original-Referenz | 4 | **abgeschlossen:** Seed 1 gewann zunächst; finaler Default ist Seed 176 (Nachtrag 2026-12-16) |
 | E8 | Gibt es eine gleichwertige weibliche Stimme? | mykyta_v2 vs. Piper `uk_UA-tetiana-high`, mit/ohne Marken | 4 | **abgeschlossen:** Piper wird für Produktion bevorzugt; beide klingen ukrainisch |
 
 Regeln: ein Hörblock höchstens 8 WAVs; nach jedem Experiment anhalten, Blind-
@@ -279,10 +279,20 @@ Original-Referenz gehört:
 | E7-C | 6 | verliert das erste Wort („Я“) |
 | E7-D | Original | Referenz |
 
-**Entscheidung:** Seed 1 ist der Default. Der Golden-Test vergleicht den
-Rust-Port mit einer Python-Referenz, die dieselben Masken verwendet
-(`scripts/mykyta_v2_golden.py`); die maximale Audio-Abweichung ist **0,000107**
-(1e-3-Toleranz).
+**Entscheidung (2026-12-12):** Seed 1 war der erste Default. Der Golden-Test
+vergleicht den Rust-Port mit einer Python-Referenz, die dieselben Masken
+verwendet (`scripts/mykyta_v2_golden.py`); die maximale Audio-Abweichung mit
+Seed 1 war **0,000107** (1e-3-Toleranz).
+
+**Nachtrag 2026-12-16:** E7-D ist die nicht geseedete Python/Torch-Referenz (ein
+einzelner zufälliger Dropout-Lauf, daher nicht bitgenau reproduzierbar). Nach
+einem erneuten Hörtest auf der finalen Pipeline wurde Seed 176 als emotional
+passendster deterministischer Kandidat gewählt (F0-Kontur-Korrelation 0,67
+gegen E7-D; Hördateien unter `listening/uk/e7d-final/`). **Seed 176 ist der
+Default**; der neue Golden-Test (Seed 176, 148 Frames, 147 ausgeliefert,
+88.200 Samples; der Python-Golden-Schnitt wurde für den vorzeitigen
+Gate-Stopp korrigiert) hat max. **0,005146** bei 1e-2-Toleranz, Metal/CPU
+max. 4,59e-3.
 
 ## E8 — Weibliche Alternative: Piper `uk_UA-tetiana-high`
 
@@ -297,7 +307,7 @@ bzw. ohne. Piper-Ausgabe 22050 Hz, für den Block auf 48 kHz resampled.
 
 | Code | System | Marken | Timbre | Natürlichkeit | Ergebnis |
 |---|---|---|---:|---:|---|
-| E8-A | mykyta_v2 (Rust, Seed 1) | `+` | **4** | **5** | sehr gut |
+| E8-A | mykyta_v2 (Rust, damals Seed 1) | `+` | **4** | **5** | sehr gut |
 | E8-B | Piper `uk_UA-tetiana-high` | combining acute | – | – | **insgesamt und für Produktion bevorzugt** |
 | E8-C | mykyta_v2 | keine | – | – | falscher Akzent |
 | E8-D | Piper | keine | – | – | falscher Akzent, am schlechtesten |
@@ -334,7 +344,7 @@ Abschlussbericht bleibt versioniert.
 | E4 ext-Stimme | **No-Go ext** | ext 2–3/5, keine erreicht v4_ua |
 | E5 Timbre | **Go mykyta_v2-Port**, No-Go v4/ext für Qualität | mykyta_v2 5/5; v4 3/5 synthetisch; ext 4/5 Timbre, aber Aussprache falsch |
 | E6 Dropout | **Dropout muss rein** | ohne Dropout A/B unbrauchbar, nur Original C gut |
-| E7 Seed | **Seed 1 als Default** | am verständlichsten, kommt der Referenz am nächsten |
+| E7 Seed | **Seed 176 als Default (zuvor Seed 1)** | finaler A/B-Hörtest 2026-12-16 gegen E7-D; emotionalstes Profil, Golden 0,005146 |
 | E8 Weibliche Stimme | **Go Piper `uk_UA-tetiana-high`** | im A/B insgesamt und für Produktion bevorzugt; mykyta_v2 bleibt männlich |
 
 **Gesamtempfehlung:** Akanye: v4_ua mit expliziten Marken nur auf den betonten
@@ -348,7 +358,7 @@ positionsabhängige Korrektur.
 E1–E8 sind abgeschlossen. Akanye: v4_ua + nur betonte Marken, keine
 zusätzlichen Marken, keine Positionskorrektur. Qualität: mykyta_v2 ist
 portiert (Tacotron2/LSTM + HiFi-GAN/PQMF, deterministischer Prenet-Dropout
-Seed 1, Golden 0,000107); für weibliche Produktion ist **Piper
+Seed 176, Golden 0,005146); für weibliche Produktion ist **Piper
 `uk_UA-tetiana-high`** die bevorzugte Stimme. Offen: Piper-Backend im Player,
 Metal/WASM, Lizenz/Attribution und die Textlängen-Heuristik; Details in
 [mykyta-v2-port.md](mykyta-v2-port.md).

@@ -22,6 +22,9 @@ Rohdaten dieser Messung: [messungen-familien-rohdaten.json](messungen-familien-r
   600 000 Samples), `corpus` = erste 20 Zeilen von `tests/corpus.txt` bzw.
   `tests/corpus_uk.txt` über `synthesize_text` (58,54 s / 60,64 s / 58,84 s).
   Die unterschiedlichen Audiodauern ergeben sich aus den Modellen und Texten.
+  Die `mykyta_v2`-Serien liefen am 2026-12-15 noch mit dem damaligen
+  Dropout-Seed 1; seit 2026-12-16 ist Seed 176 der Default (Länge und Latenz
+  ändern sich dadurch leicht).
 
 ## Ergebnis
 
