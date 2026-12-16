@@ -7,8 +7,8 @@ Rohdaten dieser Messung: [messungen-uk-rohdaten.json](messungen-uk-rohdaten.json
 
 ## Aufbau
 
-- 2026-12-05, Apple M1 (8 Kerne, 16 GiB), macOS 27.2.1, rustc 1.100.0, candle 0.11.1,
-  Commit `f4728be` plus Arbeitsbaum (`benches/sbench.rs`, `tests/corpus_uk.txt`).
+- 2026-12-16, Apple Silicon (12 Kerne, 32 GiB), macOS 27.3, rustc 1.100.1, candle 0.11.1,
+  Commit `6bdbe8e` plus Arbeitsbaum (Docs).
 - Modell `models/silero-v5-cis-base-nostress`, Stimme `ukr_igor`, ohne `stress_dict.tsv`;
   der ukrainische Akzentor kommt aus dem Paket.
 - Messprogramm `benches/sbench.rs`:
@@ -26,31 +26,31 @@ Rohdaten dieser Messung: [messungen-uk-rohdaten.json](messungen-uk-rohdaten.json
 
 | Eingabe | CPU ms | Metal ms | RTF CPU | RTF Metal | Faktor CPU / Metal |
 |---|---:|---:|---:|---:|---:|
-| kurz (34 Zeichen, 2,74 s) | 49,4 | 30,4 | 0,0180 | 0,0111 | 1,63× |
-| lang (307 Zeichen, 24,11 s) | 334,9 | 242,1 | 0,0139 | 0,0100 | 1,38× |
-| Corpus, parallel (757 Zeichen, 53,13 s) | 616,7 | 550,9 | 0,0116 | 0,0104 | 1,12× |
+| kurz (34 Zeichen, 2,74 s) | 54,5 | 8,6 | 0,0199 | 0,0032 | 6,32× |
+| lang (307 Zeichen, 24,11 s) | 417,1 | 60,4 | 0,0173 | 0,0025 | 6,90× |
+| Corpus, parallel (757 Zeichen, 53,13 s) | 333,1 | 173,0 | 0,0063 | 0,0033 | 1,93× |
 
-Metal ist bei einem einzelnen Chunk deutlich schneller; beim Corpus mit parallelen
-Chunks liegen beide dicht beieinander. Die Streuung ist auf Metal größer, und die
-ersten Runden sind langsamer (Shader-Cache und Takt): die Rundenmediane fallen von
-35,2 / 34,0 / 30,4 / 27,7 / 27,8 ms (kurz) und 741 / 640 / 551 / 522 / 525 ms
-(Corpus). Der Median über alle 55 Läufe ist für Metal damit konservativ.
+Metal ist bei einem einzelnen Chunk deutlich schneller (6,32× kurz, 6,90× lang);
+beim Corpus mit parallelen Chunks bleibt ein Faktor von 1,93×. Die Streuung ist auf
+Metal größer; die Rundenmediane liegen bei 8,5 / 8,7 / 8,5 / 8,8 / 8,5 ms (kurz),
+61,8 / 57,9 / 80,1 / 69,5 / 59,4 ms (lang) und 209 / 173 / 170 / 186 / 169 ms
+(Corpus). Der Median über alle 55 Läufe glättet diese Ausreißer.
 
 | Eingabe | CPU min–max | Metal min–max |
 |---|---|---|
-| kurz | 48,1–70,8 ms | 26,4–44,3 ms |
-| lang | 328,5–369,4 ms | 210,3–396,3 ms |
-| Corpus | 587,1–811,3 ms | 506,1–775,7 ms |
+| kurz | 50,9–61,7 ms | 8,3–10,7 ms |
+| lang | 390,8–433,2 ms | 57,6–87,7 ms |
+| Corpus | 313,4–365,0 ms | 161,4–242,7 ms |
 
 Die russischen und ukrainischen Zahlen sind nicht direkt vergleichbar: anderes Modell,
 andere Stimme, andere Texte und damit andere Audiodauern. Innerhalb dieser Messung
 gelten dieselben Bedingungen für CPU und Metal.
 
-## v4_ua (experimentell)
+## v4_ua (historische Zusatzmessung)
 
-Zusätzliche Messung vom 2026-12-10 auf demselben M1: Modell
-`models/silero-v4-ua`, Stimme `mykyta`, `SILERO_LANG=v4`, sonst dieselbe
-Methodik (kurz = 1,91 s Audio, lang = 23,09 s, Corpus = 60,64 s). Rohdaten
+Historische Messung vom 2026-12-10 (ältere Messreihe, nicht Teil der Messung vom
+2026-12-16): Modell `models/silero-v4-ua`, Stimme `mykyta`, `SILERO_LANG=v4`, sonst
+dieselbe Methodik (kurz = 1,91 s Audio, lang = 23,09 s, Corpus = 60,64 s). Rohdaten
 stehen unter `v4` in [messungen-uk-rohdaten.json](messungen-uk-rohdaten.json).
 
 | Upsample-Pfad | kurz ms | lang ms | Corpus ms |
@@ -68,5 +68,5 @@ A/B-Referenz dokumentiert.
 
 Speicher (Corpus, `synthesize_text`): Entwicklungsmessung 1,73 GiB Peak mit 8
 parallelen Chunks und 0,84 GiB mit 2; der aktuelle 4-Thread-Default maß in drei
-Läufen 1,17–1,20 GiB (Median 1,19 GiB, Rohdaten unter `v4.rss`). Deshalb nutzt v4_ua vier Chunks
+Läufen 1,18–1,20 GiB (Median 1,19 GiB, Rohdaten unter `v4.rss`). Deshalb nutzt v4_ua vier Chunks
 (`src/lib.rs`, R-TTS-38).

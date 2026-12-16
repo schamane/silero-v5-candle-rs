@@ -7,6 +7,15 @@ accepted stress variants for a target.
 `tests/corpus_uk.txt` contains the first 20 sentences of the Ukrainian suite
 and is covered by the same license.
 
+`stress_eval_uk.json` is a held-out 60-sentence Ukrainian evaluation set in ten
+categories (mobile stress, verb classes, past tense, plural, clitics,
+apostrophe/ґ, loanwords, proper names, homographs). Its non-homograph targets
+match the Wiktionary-derived dictionary; the six homographs intentionally use
+the reading the single-entry dictionary does not store (`атл+ас`, `орг+ан`,
+`брат+и`, `плач+у`, `п+оля`, `жил+а`). Do not use it to tune the four context
+rules in `src/text/homographs_uk.rs`; report it with `scripts/eval_stress_uk.py`.
+All stress data here is CC BY-SA 4.0.
+
 ## License
 
 CC BY-SA 4.0: <https://creativecommons.org/licenses/by-sa/4.0/>
@@ -28,6 +37,10 @@ CC BY-NC-SA 4.0 license.
 - `u45` (`автобус`) additionally accepts the Wiktionary dictionary variant
   `авт+обус` in its `accept` list; the gold `автоб+ус` remains from the
   Ukrainian Wiktionary annotation.
+- `stress_eval_uk.json` was written for this project on 2026-12-16 as a
+  held-out check; the non-homograph gold marks were cross-checked against the
+  generated `stress_dict.tsv`, and the homograph gold marks follow the sense
+  described in each `note`.
 
 Attribution: Wiktionary contributors and the Silero Team for the upstream
 stress data.

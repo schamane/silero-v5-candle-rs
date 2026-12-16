@@ -501,6 +501,27 @@ impl Config {
         self.architecture
     }
 
+    /// `true`, wenn Eingabetext für diese Stimme ukrainisch normalisiert wird.
+    ///
+    /// `v4_ua` und `mykyta_v2` sind immer ukrainisch. Bei v5 gilt es nur für
+    /// Stimmen der Akzentorsprache (etwa `ukr_*`); ohne Akzentor im Paket bleibt
+    /// `ukr` die Vorgabe. `None` steht für Aufrufer ohne Stimme (Testhilfen) und
+    /// gilt nur für v5-Pakete mit ukrainischem Akzentor.
+    pub(crate) fn ukrainian_input(&self, voice: Option<&str>) -> bool {
+        match self.architecture {
+            Architecture::V4Ua | Architecture::MykytaV2 => true,
+            Architecture::V5 => match (&self.stress, voice) {
+                (StressConfig::Ru { .. }, _) => false,
+                (StressConfig::Uk(accentor), Some(voice)) => {
+                    voice.split('_').next() == Some(accentor.lang.as_str())
+                }
+                (StressConfig::Uk(_), None) => true,
+                (StressConfig::None, Some(voice)) => voice.split('_').next() == Some("ukr"),
+                (StressConfig::None, None) => false,
+            },
+        }
+    }
+
     /// `true`, wenn der Akzentor auf die Sprache der Stimme passt. Die Sprache
     /// steht vor dem ersten `_` (`ukr_igor` → `ukr`). Der ukrainische Akzentor
     /// darf z. B. keine kaukasischen Stimmen im CIS-Paket verändern.

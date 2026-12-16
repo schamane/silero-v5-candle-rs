@@ -35,7 +35,7 @@ use text::accentor::{AccentOptions, Accentor};
 use text::homosolver::HomoSolver;
 #[cfg(not(feature = "test-util"))]
 use text::normalize::PreparedText;
-use text::normalize::prepare_text_input;
+use text::normalize::{normalize_ukrainian_input, prepare_text_input};
 use text::stress_dict::StressDictionary;
 use vocoder::convnext::Backbone;
 use vocoder::hifigan::HifiGan;
@@ -44,7 +44,7 @@ use vocoder::istft::{Head, Spectrum, SpectrumData};
 
 pub use error::{Error, Result};
 pub use text::accentor_uk::{StressOptions, UkrainianAccentor};
-pub use text::normalize::{has_cyrillic, split_chunks};
+pub use text::normalize::{has_cyrillic, split_chunks, ukrainian_input_warnings};
 pub use wav::write_wav;
 
 #[cfg(all(feature = "accelerate", feature = "mkl"))]
@@ -104,15 +104,16 @@ fn metal_probe(device: &Device) -> candle_core::Result<()> {
 
 /// Wahl des Rechengeräts für [`Silero::load_with_choice`].
 ///
-/// Auf einem Basis-M1 ist Metal bei einem einzelnen Chunk schneller (gemessen etwa
-/// 1,2-1,6x); bei mehrchunkigem Text mit parallelen Chunks liegen CPU und Metal
-/// nahe beieinander. Mit `SILERO_DEVICE=cpu` lässt sich Metal abschalten.
+/// Auf Apple Silicon ist Metal bei einem einzelnen Chunk schneller; bei
+/// mehrchunkigem Text mit parallelen Chunks hängt es vom Modell ab (v5: Metal
+/// schneller, v4_ua: CPU schneller, mykyta_v2: etwa gleich). Mit
+/// `SILERO_DEVICE=cpu` lässt sich Metal abschalten.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeviceChoice {
     /// [`default_device`]: Metal, wenn nutzbar, sonst CPU. Bei `mykyta_v2`
     /// bleibt `Auto` auf der CPU, weil ein kalter Metal-Start die Shader
-    /// einmalig übersetzt (~3,4 s Laden plus ~4 s erste Synthese für 1,88 s
-    /// Audio, gemessen 2026-12-15); warm ist Metal schneller, deshalb
+    /// einmalig übersetzt (~3,0 s Laden plus ~3,9 s erste Synthese für 1,84 s
+    /// Audio, gemessen 2026-12-16); warm ist Metal schneller, deshalb
     /// erzwingt `Metal` den GPU-Pfad.
     #[default]
     Auto,
@@ -310,16 +311,17 @@ struct Accented<'s> {
 
 /// Obergrenze paralleler Chunks in [`Silero::synthesize_text`], unabhängig vom Backend.
 ///
-/// Auf der CPU bringt der Sprung von 4 auf 8 Threads rund 13 % (M1, 34 Chunks); auf
-/// Metal sättigt der Gewinn schon bei 4 Threads. Acht Chunks halten zusammen etwa
-/// 550 MB RSS, deshalb bleibt der Wert bewusst moderat.
+/// Auf der CPU bringt der Sprung von 4 auf 8 Threads rund 13 % (frühere Messung
+/// auf Apple Silicon, 34 Chunks); auf Metal sättigt der Gewinn schon bei 4 Threads.
+/// Acht Chunks halten zusammen etwa 550 MB RSS, deshalb bleibt der Wert bewusst
+/// moderat.
 pub const MAX_PARALLEL_CHUNKS: usize = 8;
 
 /// Parallele Chunks für die HiFi-GAN-Pfade (v4_ua, mykyta_v2). Die
 /// ResBlock-Convs mit Kernel 11 brauchen über `im2col` viel Scratch; auf einem
-/// M1 (16 GiB) maß der v4-Corpus-Peak 1,73 GiB mit 8 Chunks und 0,84 GiB mit 2;
-/// der 4-Thread-Default maß 1,17–1,20 GiB (Median 1,19, `v4.rss`). Vier Chunks
-/// waren so schnell wie acht, zwei rund 30 %
+/// 8-Kern-Apple-Silicon-Mac (16 GiB) maß der v4-Corpus-Peak 1,73 GiB mit 8 Chunks
+/// und 0,84 GiB mit 2; der 4-Thread-Default maß 1,18–1,20 GiB (Median 1,19,
+/// `v4.rss`). Vier Chunks waren so schnell wie acht, zwei rund 30 %
 /// langsamer. mykyta_v2 nutzt denselben Pool, bis eigene Messungen vorliegen.
 const V4_PARALLEL_CHUNKS: usize = 4;
 
@@ -473,13 +475,13 @@ impl Silero {
     /// Umgebungsvariable `SILERO_DEVICE` (`auto`, `cpu` oder `metal`) überstimmt
     /// diese Wahl.
     ///
-    /// Auf einem Basis-M1 ist Metal bei einem einzelnen Chunk schneller (gemessen
-    /// etwa 1,2-1,6x); bei mehrchunkigem Text liegen CPU und Metal nahe beieinander
-    /// (`SILERO_DEVICE=cpu` schaltet Metal ab). `mykyta_v2` bleibt bei der
-    /// automatischen Wahl auf der CPU, damit der erste Aufruf nicht die
-    /// Metal-Shader-Kompilierung bezahlt: ein kalter Metal-Start brauchte
-    /// 2026-12-15 3,4 s Laden und 4,0 s erste Synthese für 1,88 s Audio, warm
-    /// war Metal dagegen schneller (0,20 s kurz, 1,46 s lang, 6,35 s Corpus);
+    /// Auf Apple Silicon ist Metal bei einem einzelnen Chunk schneller; bei
+    /// mehrchunkigem Text hängt es vom Modell ab (v5: Metal schneller, v4_ua: CPU
+    /// schneller, mykyta_v2: etwa gleich; `SILERO_DEVICE=cpu` schaltet Metal ab).
+    /// `mykyta_v2` bleibt bei der automatischen Wahl auf der CPU, damit der erste
+    /// Aufruf nicht die Metal-Shader-Kompilierung bezahlt: ein kalter Metal-Start
+    /// brauchte 2026-12-16 3,0 s Laden und 3,9 s erste Synthese für 1,84 s Audio,
+    /// warm war Metal dagegen schneller (0,19 s kurz, 1,45 s lang, 5,94 s Corpus);
     /// ein explizites `SILERO_DEVICE=metal` lädt trotzdem Metal. Welches Gerät
     /// gewählt wurde, sagt [`Silero::device`].
     ///
@@ -510,9 +512,9 @@ impl Silero {
     pub fn load_with_choice(dir: &Path, choice: DeviceChoice) -> Result<Self> {
         let device = choice.resolve()?;
         // mykyta_v2: Der erste Metal-Lauf in einem frischen Prozess bezahlt die
-        // Shader-Kompilierung (gemessen 3,4 s Laden + 4,0 s Synthese für 1,88 s
-        // Audio); warm ist Metal schneller (0,20 s / 1,46 s / 6,35 s für kurz /
-        // lang / Corpus, gemessen 2026-12-15). Nur die automatische Wahl weicht
+        // Shader-Kompilierung (gemessen 3,0 s Laden + 3,9 s Synthese für 1,84 s
+        // Audio); warm ist Metal schneller (0,19 s / 1,45 s / 5,94 s für kurz /
+        // lang / Corpus, gemessen 2026-12-16). Nur die automatische Wahl weicht
         // deshalb auf die CPU aus; ein explizites `metal` bleibt erhalten.
         let device = if choice == DeviceChoice::Auto && is_mykyta_v2(dir) {
             Device::Cpu
@@ -568,12 +570,12 @@ impl Silero {
         Ok(self)
     }
 
-    /// Setzt Optionen für den ukrainischen Akzentor (etwa Klitika oder die
+    /// Setzt Optionen für den ukrainischen Stresspfad (etwa Klitika oder die
     /// Ein-Vokal-Regel). Ohne Aufruf gelten die Python-Golden-Defaults.
     ///
-    /// Betrifft nur den ukrainischen n-Gramm-Akzentor (`v5_cis_base_nostress`
-    /// und `v5_cis_ext` mit Akzentor); v4_ua, mykyta_v2 und der russische
-    /// Akzentor bleiben unverändert.
+    /// Betrifft den ukrainischen n-Gramm-Akzentor (`v5_cis_base_nostress` und
+    /// `v5_cis_ext` mit Akzentor) sowie das ukrainische Wörterbuch für `v4_ua`,
+    /// `mykyta_v2` und v5; der russische Akzentor bleibt unverändert.
     #[must_use]
     pub fn with_stress_options(mut self, options: StressOptions) -> Self {
         self.stress_options = options;
@@ -793,10 +795,31 @@ impl Silero {
         self.config.sample_rate
     }
 
-    fn prepare_text(&self, text: &str) -> PreparedText {
+    fn normalized_input<'a>(&self, text: &'a str, voice: Option<&str>) -> Cow<'a, str> {
+        if self.config.ukrainian_input(voice) {
+            normalize_ukrainian_input(text)
+        } else {
+            Cow::Borrowed(text)
+        }
+    }
+
+    fn dictionary_accent(&self, dictionary: &StressDictionary, text: &[char]) -> Vec<char> {
+        if self.stress_options.skip_clitics {
+            dictionary.accent_uk_with_clitics(text, true)
+        } else {
+            dictionary.accent_uk(text)
+        }
+    }
+
+    fn prepare_text(&self, text: &str, voice: Option<&str>) -> PreparedText {
+        let normalized = self.normalized_input(text, voice);
+        let text = normalized.as_ref();
         if let Some(StressModel::Dictionary(dictionary)) = &self.stress {
             let source: Vec<char> = text.chars().collect();
-            let accented: String = dictionary.accent_uk(&source).into_iter().collect();
+            let accented: String = self
+                .dictionary_accent(dictionary, &source)
+                .into_iter()
+                .collect();
             prepare_text_input(&self.config, &accented)
         } else {
             prepare_text_input(&self.config, text)
@@ -809,6 +832,19 @@ impl Silero {
     #[must_use]
     pub fn has_accentor(&self) -> bool {
         self.stress.is_some()
+    }
+
+    /// Hinweise für ukrainischen Eingabetext, etwa russische Buchstaben,
+    /// lateinische Buchstaben oder Ziffern. Für russische oder unbekannte
+    /// Stimmen ist die Liste leer. Die Normalisierung (`U+0301` zu `+`,
+    /// lateinisches `i` zu `і`) läuft unabhängig davon automatisch.
+    #[must_use]
+    pub fn input_warnings(&self, text: &str, voice: &str) -> Vec<String> {
+        if self.has_voice(voice) && self.config.ukrainian_input(Some(voice)) {
+            ukrainian_input_warnings(text)
+        } else {
+            Vec::new()
+        }
     }
 
     /// `true`, wenn der Akzentor für die Sprache dieser Stimme gilt. Ein
@@ -860,9 +896,12 @@ impl Silero {
     /// `voice` unbekannt ist, und [`Error::Pipeline`], wenn der Homograph-Löser fehlschlägt.
     pub fn accent_text(&self, text: &str, voice: &str) -> Result<String> {
         if self.config.architecture() == Architecture::MykytaV2 {
-            let lowered = lower_collapsed_chars(text);
+            let normalized = self.normalized_input(text, Some(voice));
+            let lowered = lower_collapsed_chars(&normalized);
             let accented_source = match &self.stress {
-                Some(StressModel::Dictionary(dictionary)) => dictionary.accent_uk(&lowered),
+                Some(StressModel::Dictionary(dictionary)) => {
+                    self.dictionary_accent(dictionary, &lowered)
+                }
                 _ => lowered,
             };
             let source: String = accented_source.iter().collect();
@@ -874,7 +913,7 @@ impl Silero {
             let accented = self.accent(&accented_source, voice)?;
             return Ok(accented.accented.iter().collect());
         }
-        let prepared = self.prepare_text(text);
+        let prepared = self.prepare_text(text, Some(voice));
         if !prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
@@ -890,7 +929,7 @@ impl Silero {
     /// Gibt [`Error::Input`] zurück, wenn der Text keine sprechbaren Zeichen enthält oder
     /// `voice` unbekannt ist, und [`Error::Pipeline`], wenn eine Stufe fehlschlägt.
     pub fn synthesize(&self, text: &str, voice: &str) -> Result<Vec<f32>> {
-        let prepared = self.prepare_text(text);
+        let prepared = self.prepare_text(text, Some(voice));
         if !prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
@@ -908,8 +947,9 @@ impl Silero {
         text: &str,
         voice: &str,
     ) -> impl Iterator<Item = Result<Vec<f32>>> + use<'model> {
+        let voice_name = voice;
         let (voice_error, voice, chunks) = match self.resolve_voice(voice) {
-            Ok(voice) => (None, voice, self.prepared_chunks(text)),
+            Ok(voice) => (None, voice, self.prepared_chunks(text, Some(voice_name))),
             Err(error) => (Some(error), Voice::default(), Vec::new()),
         };
         voice_error.map(Err).into_iter().chain(
@@ -935,8 +975,9 @@ impl Silero {
     /// Zeichen enthält ([`Error::Input`]). Scheitern mehrere Chunks parallel, ist
     /// unbestimmt, welcher Fehler zurückkommt.
     pub fn synthesize_text(&self, text: &str, voice: &str) -> Result<Vec<f32>> {
+        let voice_name = voice;
         let voice = self.resolve_voice(voice)?;
-        let chunks = self.prepared_chunks(text);
+        let chunks = self.prepared_chunks(text, Some(voice_name));
         if chunks.is_empty() {
             return Err(Error::Input("text is empty".into()));
         }
@@ -972,10 +1013,10 @@ impl Silero {
 
     /// Zerlegt `text` und bereitet jeden Chunk einmal vor; Chunks ohne sprechbare
     /// Zeichen entfallen.
-    fn prepared_chunks(&self, text: &str) -> Vec<PreparedText> {
+    fn prepared_chunks(&self, text: &str, voice: Option<&str>) -> Vec<PreparedText> {
         split_chunks(text, CHUNK_LIMIT)
             .iter()
-            .map(|chunk| self.prepare_text(chunk))
+            .map(|chunk| self.prepare_text(chunk, voice))
             .filter(|prepared| prepared.has_text)
             .collect()
     }
@@ -1115,7 +1156,7 @@ impl Silero {
     /// Normalisierter Text und Satz, wie die Pipeline sie sieht.
     #[must_use]
     pub fn prepare(&self, text: &str) -> PreparedText {
-        self.prepare_text(text)
+        self.prepare_text(text, None)
     }
 
     /// Nur für die Golden-Tests (Feature `test-util`): alle Zwischenstände einer Stimme.
@@ -1130,7 +1171,7 @@ impl Silero {
                 "debug_stages supports only v5 packages".into(),
             ));
         };
-        let prepared = self.prepare_text(text);
+        let prepared = self.prepare_text(text, Some(voice));
         if !prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
@@ -1178,7 +1219,7 @@ impl Silero {
     ///
     /// Gibt [`Error::Model`] oder [`Error::Pipeline`] zurück, wenn der Homosolver fehlschlägt.
     pub fn homosolver_logits(&self, text: &str) -> Result<Option<Tensor>> {
-        let prepared = self.prepare_text(text);
+        let prepared = self.prepare_text(text, None);
         if !prepared.has_text {
             return Ok(None);
         }

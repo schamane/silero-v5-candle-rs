@@ -3,17 +3,22 @@
 Status: 2026-12-16. Scope: the Ukrainian path (`v5_cis_base_nostress`, optional
 `v5_cis_ext`), native and WASM. The Russian path must not change behaviour.
 
-**Status 2026-12-16:** P1 WASM voice gating is implemented (`prepare` rejects
-voices without a matching accentor, `hasAccentorFor`/`voices` expose the query).
-P2/P4 dictionary and homograph layers now also cover the v5 Ukrainian accentor
-(`Silero::load` auto-loads `stress_dict.tsv`, `with_ukrainian_dictionary`
-attaches one), and the mykyta_v2 hard suite reaches 60/60. P3 is available as an
-opt-in: `StressOptions::skip_clitics` / `Silero::with_stress_options` (default
-`false` keeps Python goldens exact; `stress_single_vowel = false` is testable);
-listening still decides whether the player should enable it. The Piper female
-voice is available through both `scripts/piper_uk.sh` and `silero --engine piper`.
-WASM can load v5, v4_ua and mykyta_v2 (`new`, `loadUkWithDictionary`, `loadV4*`,
-`loadV2*`).
+**Status 2026-12-16:** P1 WASM voice gating and input handling are implemented:
+`prepare` rejects voices without a matching accentor, `hasAccentorFor`/`voices`
+expose the query, Ukrainian input normalizes `U+0301` to `+` and Latin `i`/`I`
+to `і`/`І`, and `input_warnings`/`warnings` report Russian-only letters, other
+Latin letters, digits, `U+0301` and Latin `i`. P2/P4 dictionary and homograph
+layers now also cover the v5 Ukrainian accentor (`Silero::load` auto-loads
+`stress_dict.tsv`, `with_ukrainian_dictionary` attaches one), and the mykyta_v2
+hard suite reaches 60/60. The full-token hyphen lookup and the `його/її слова`
+false positive are fixed. P3 is available as an opt-in:
+`StressOptions::skip_clitics` / `Silero::with_stress_options` (default `false`
+keeps Python goldens exact; `stress_single_vowel = false` is testable), also on
+dictionary-backed v4_ua/mykyta_v2, with CLI `--skip-clitics`; listening still
+decides whether the player should enable it (`listening/clitics-exp.sh`,
+`make listen-clitics`). The Piper female voice is available through both
+`scripts/piper_uk.sh` and `silero --engine piper`. WASM can load v5, v4_ua and
+mykyta_v2 (`new`, `loadUkWithDictionary`, `loadV4*`, `loadV2*`).
 
 ## Goal
 
@@ -98,12 +103,16 @@ can hear which pair differs and can name the dominant problem.
 
 - Done: `wasm/src/lib.rs` `prepare` rejects any voice for which a loaded
   language-gated accentor does not apply; `hasAccentorFor`/`voices` expose the
-  query for player filtering.
+  query for player filtering, and `warnings(text, voice)` returns the input
+  warnings as a JSON array.
+- Done: Ukrainian input normalization maps `U+0301` after a Ukrainian vowel to
+  `+` before that vowel and Latin `i`/`I` to `і`/`І` before dictionary lookup
+  and the text frontend; `Silero::input_warnings` / `ukrainian_input_warnings`
+  warn about Russian-only letters (`ы`, `э`, `ъ`, `ё`), other Latin letters,
+  digits, `U+0301` and Latin `i`; the CLI prints the same `warning: ...` lines.
+  The Russian path is unchanged.
 - Open: log the exact voice string in the player and show the prepared text in
   debug.
-- Open: warn about Russian-only letters (`ы`, `э`, `ъ`, `ё`), Latin `i`, digits
-  and combining acute U+0301. Decide between rejecting and normalising; mapping
-  Latin `i` → `і` and U+0301 → `+` is the friendly option.
 - Open: decide the default voice for the player after P0: base or ext.
 
 Acceptance: no `ru_*` voice in the Ukrainian player; a wrong voice fails loudly;
@@ -141,12 +150,16 @@ Effort: 1–2 days native, +0.5–1 day WASM.
 
 - Done: `src/text/accentor_uk.rs` has a Ukrainian clitic/function-word list;
   `StressOptions::skip_clitics` (default `false`) and `stress_single_vowel`
-  are available through `Silero::with_stress_options`. Explicit `+` still wins
-  and tests cover both values.
+  are available through `Silero::with_stress_options` and apply to the v5
+  accentor and dictionary-backed v4_ua/mykyta_v2/v5 paths. Explicit `+` still
+  wins and tests cover both values. The CLI exposes `--skip-clitics`.
 - Done: `stress_single_vowel = false` and the skip list are testable; the
   Python goldens remain unchanged while `skip_clitics` stays `false`.
-- Open: choose the player/CLI default from listening; currently the default
-  stays `false`.
+- Done: `listening/clitics-exp.sh` (`make listen-clitics`) renders a blind A/B
+  set with `mykyta_v2` + dictionary, default versus `--skip-clitics`, mapping
+  in `listening/uk/clitics-map.tsv`.
+- Open: choose the player/CLI default from that listening test; currently the
+  default stays `false`.
 - Do not simply strip all `+` marks: the CIS model was trained with stress
   marks; use listening and the hard suite.
 
@@ -159,9 +172,15 @@ Effort: 0.5–1 day. Files: `src/text/accentor_uk.rs`, tests.
 
 - Done: `src/text/homographs_uk.rs` has four cue-word rules for the hard-suite
   homographs (`замок`, `мука`, `слова`, `книжки`); explicit `+` wins and
-  `mykyta_v2` reaches 60/60 with the dictionary.
+  `mykyta_v2` reaches 60/60 with the dictionary. Possessive `його`/`її` before
+  `слова` is not a standalone plural cue: `немає його слова` stays genitive
+  singular (`сл+ова`); a plural verb or determiner is still needed for
+  `слов+а`. `StressDictionary` first looks up a whole hyphenated token before
+  the per-part lookup (1,681 multi-part entries in the local dictionary, e.g.
+  `абу-дабі`); this is tested independently of the hard suite.
 - BERT homograph solving was not ported; the rule table is sufficient for the
-  current suite and keeps WASM small.
+  current suite and keeps WASM small, but the held-out set shows the limit:
+  all six unseen homographs fall back to the single dictionary reading.
 
 Acceptance: 60/60 on the Ukrainian hard suite with dictionary; no false
 positives on the normal corpus; rules covered by tests.
@@ -269,6 +288,33 @@ still has some akanye.
 - Run `make listen-uk`, `make check`, `make test-release*`; update SPEC and
   README; check `make check-docs`.
 - Keep generated WAVs and `stress_dict.tsv` out of git.
+
+### Held-out evaluation and dictionary audit (2026-12-16)
+
+Added `tests/data/stress_eval_uk.json` (60 new sentences, ten categories,
+including six homographs outside the four rules) and `scripts/eval_stress_uk.py`;
+the file is held out and must not be tuned against. Baseline:
+
+| Run | Targets | Notes |
+|---|---:|---|
+| v5 n-gram accentor (`ukr_igor`, no dictionary) | 53/60 | misses in mobile stress, past tense, plural, one homograph |
+| Dictionary (`mykyta_v2`) | 54/60 | misses all six held-out homographs; non-homograph targets 100% |
+
+Dictionary coverage on the held-out set: 60/60 targets, 80.5% of sentence word
+tokens (236/293) and 87.4% of word types (221/253). The top missing frequent
+words are mostly single-syllable function words (`на`, `у`, `до`, `він`, `за`,
+`ми`, `не`, `в`, `я`, `і`), which also explains why clitic policy is audible;
+the upstream table does not contain them.
+
+`scripts/audit_stress_dict.py` compares a dictionary with a second stress list
+or corpus/frequency files without modifying data. A read-only local comparison
+of the 542,260-entry dictionary with the 2.93M-line lang-uk `stress.txt`
+(2,852,325 marked entries) found 4,815 position conflicts and 18,730 entries
+where the comparison has multiple readings among 475,943 common words;
+2,376,382 comparison words are absent from our dictionary and 66,317 of ours
+are absent there. lang-uk is based on ULIF dictionaries and has no root
+`LICENSE` file in the repository, so its provenance/licensing must be resolved
+before it can be used as a source rather than an offline audit reference.
 
 ## Decision gates
 

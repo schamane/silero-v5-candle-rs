@@ -1,7 +1,7 @@
 {
  "meta": {
   "date": "2026-11-16",
-  "machine": "Apple M1, 8 Kerne, 16 GiB",
+  "machine": "Apple Silicon, 8 Kerne, 16 GiB",
   "macos": "27.2.1",
   "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
   "candle": "0.11.1",

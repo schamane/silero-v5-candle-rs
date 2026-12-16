@@ -7,13 +7,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use silero_v5_candle::{DeviceChoice, Error, Result, Silero, write_wav};
+use silero_v5_candle::{
+    DeviceChoice, Error, Result, Silero, StressOptions, ukrainian_input_warnings, write_wav,
+};
 
 const DEFAULT_MODEL: &str = "models/silero-v5-ru";
 const DEFAULT_PIPER_MODEL: &str = "models/piper-tetiana";
 const DEFAULT_VOICE: &str = "baya";
 const USAGE: &str = "\
-usage: silero --out DATEI [--engine silero|piper] [--model VERZEICHNIS] [--voice NAME] [--device GERÄT] [--piper BIN] [--] TEXT...
+usage: silero --out DATEI [--engine silero|piper] [--model VERZEICHNIS] [--voice NAME] [--device GERÄT] [--skip-clitics] [--piper BIN] [--] TEXT...
 
 Synthetisiert TEXT zu einer WAV-Datei (16 Bit, 48 kHz, mono).
 
@@ -23,13 +25,14 @@ Optionen:
   --model VERZEICHNIS   Modellverzeichnis (Standard: models/silero-v5-ru; mit --engine piper: models/piper-tetiana)
   --voice NAME          Stimme, etwa baya (nur silero; Standard: baya)
   --device GERÄT        auto, cpu oder metal (nur silero; Standard: $SILERO_DEVICE, sonst auto)
+  --skip-clitics        ukrainische Klitika/Funktionswörter unbetont lassen (nur silero)
   --piper BIN           Piper-Programm (nur piper; Standard: $PIPER_BIN, sonst piper)
   --help                diese Hilfe anzeigen
   --                    beendet die Optionen; danach darf TEXT mit -- beginnen
 
 Mit --engine piper wird das externe Programm Piper mit DIR/tetiana.onnx und
 DIR/tetiana.onnx.json aufgerufen; `+` vor Vokalen wird zu U+0301, die Ausgabe
-auf 48 kHz umgerechnet. --voice und --device sind dann nicht erlaubt.
+auf 48 kHz umgerechnet. --voice, --device und --skip-clitics sind dann nicht erlaubt.
 ";
 
 /// Welcher Backend-Pfad den Text synthetisiert.
@@ -52,6 +55,7 @@ struct Request {
     text: String,
     device: DeviceChoice,
     engine: Engine,
+    skip_clitics: bool,
     piper_bin: String,
 }
 
@@ -79,6 +83,9 @@ fn run() -> Result<()> {
         Command::Synthesize(request) => request,
     };
     if request.engine == Engine::Piper {
+        for warning in ukrainian_input_warnings(&request.text) {
+            eprintln!("warning: {warning}");
+        }
         return piper::synthesize(
             &request.piper_bin,
             &request.dir,
@@ -88,6 +95,16 @@ fn run() -> Result<()> {
     }
     let start = Instant::now();
     let model = Silero::load_with_choice(&request.dir, request.device)?;
+    let model = if request.skip_clitics {
+        let mut options = StressOptions::default();
+        options.skip_clitics = true;
+        model.with_stress_options(options)
+    } else {
+        model
+    };
+    for warning in model.input_warnings(&request.text, &request.voice) {
+        eprintln!("warning: {warning}");
+    }
     let sample_rate = model.sample_rate();
     let load = start.elapsed();
     if model.device().is_metal() && load.as_secs_f64() > 1.0 {
@@ -132,6 +149,7 @@ where
     let mut piper_bin = None;
     let mut voice = None;
     let mut device = None;
+    let mut skip_clitics = false;
     let mut out = None;
     let mut words = Vec::new();
     while let Some(arg) = args.next() {
@@ -159,6 +177,7 @@ where
             }
             "--voice" => voice = Some(value(&mut args, "--voice", "einen Namen")?),
             "--device" => device = Some(value(&mut args, "--device", "ein Gerät")?.parse()?),
+            "--skip-clitics" => skip_clitics = true,
             "--out" => out = Some(PathBuf::from(value(&mut args, "--out", "einen Pfad")?)),
             flag if flag.starts_with("--") => {
                 return Err(Error::Input(format!("unbekannte Option {flag}")));
@@ -191,6 +210,7 @@ where
                 text,
                 device,
                 engine,
+                skip_clitics,
                 piper_bin: default_piper.to_owned(),
             }))
         }
@@ -205,6 +225,11 @@ where
                     "--device wird mit --engine piper nicht unterstützt".into(),
                 ));
             }
+            if skip_clitics {
+                return Err(Error::Input(
+                    "--skip-clitics wird mit --engine piper nicht unterstützt".into(),
+                ));
+            }
             let dir = model.unwrap_or_else(|| PathBuf::from(DEFAULT_PIPER_MODEL));
             let piper_bin = piper_bin.unwrap_or_else(|| default_piper.to_owned());
             Ok(Command::Synthesize(Request {
@@ -214,6 +239,7 @@ where
                 text,
                 device: DeviceChoice::Auto,
                 engine,
+                skip_clitics: false,
                 piper_bin,
             }))
         }
@@ -282,6 +308,25 @@ mod tests {
         assert_eq!(
             request(&["--out", "out.wav", "Текст"]).device,
             DeviceChoice::Auto
+        );
+    }
+
+    #[test]
+    fn parses_skip_clitics_and_rejects_it_for_piper() {
+        let req = request(&["--out", "out.wav", "--skip-clitics", "Текст"]);
+        assert!(req.skip_clitics, "skip-clitics flag");
+        assert!(!request(&["--out", "out.wav", "Текст"]).skip_clitics);
+        let message = input_error(&[
+            "--engine",
+            "piper",
+            "--skip-clitics",
+            "--out",
+            "out.wav",
+            "Текст",
+        ]);
+        assert!(
+            message.contains("--skip-clitics"),
+            "skip-clitics rejected for piper: {message}"
         );
     }
 

@@ -4,6 +4,8 @@
 //! `clean_star_text`; gearbeitet wird ausschließlich auf `Vec<char>`, damit
 //! Indizes wie in Pythons Codepoint-Strings bleiben.
 
+use std::borrow::Cow;
+
 use crate::config::{Architecture, Config};
 
 /// Ergebnis von `prepare_text_input`.
@@ -139,6 +141,128 @@ fn prepare_mykyta_v2_text_input(config: &Config, text: &str) -> PreparedText {
         clean,
         has_text,
     }
+}
+
+/// Normalisiert ukrainische Eingabetext vor der Betonung und dem Textfrontend.
+///
+/// `U+0301` nach einem ukrainischen Vokal wird zu `+` vor diesem Vokal; `i`/`I`
+/// (lateinisch) werden zu `і`/`І`. Andere Zeichen bleiben unverändert. Der
+/// russische Pfad ruft die Funktion nicht auf.
+pub(crate) fn normalize_ukrainian_input(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(|ch| matches!(ch, '\u{0301}' | 'i' | 'I')) {
+        return Cow::Borrowed(text);
+    }
+    let mut out: Vec<char> = Vec::with_capacity(text.chars().count());
+    for ch in text.chars() {
+        match ch {
+            '\u{0301}' => {
+                if let Some(&previous) = out.last()
+                    && is_ukrainian_vowel(previous)
+                    && !(out.len() >= 2 && out[out.len() - 2] == '+')
+                {
+                    let at = out.len() - 1;
+                    out.insert(at, '+');
+                }
+            }
+            'i' => out.push('і'),
+            'I' => out.push('І'),
+            other => out.push(other),
+        }
+    }
+    Cow::Owned(out.into_iter().collect())
+}
+
+fn is_ukrainian_vowel(ch: char) -> bool {
+    matches!(
+        ch,
+        'а' | 'е'
+            | 'є'
+            | 'и'
+            | 'і'
+            | 'ї'
+            | 'о'
+            | 'у'
+            | 'ю'
+            | 'я'
+            | 'А'
+            | 'Е'
+            | 'Є'
+            | 'И'
+            | 'І'
+            | 'Ї'
+            | 'О'
+            | 'У'
+            | 'Ю'
+            | 'Я'
+    )
+}
+
+/// Liefert sichtbare Hinweise zu ukrainischem Eingabetext.
+///
+/// Russische Buchstaben (`ы`, `э`, `ъ`, `ё`) werden gemeldet, weil die
+/// ukrainischen Modelle sie anders aussprechen oder verwerfen. Lateinische
+/// Buchstaben außer `i`/`I` und Ziffern fallen im Textfrontend weg; `U+0301`
+/// und lateinisches `i` werden normalisiert. Der Aufrufer entscheidet, ob und
+/// wie er die Hinweise anzeigt.
+#[must_use]
+pub fn ukrainian_input_warnings(text: &str) -> Vec<String> {
+    let mut russian: Vec<char> = Vec::new();
+    let mut latin: Vec<char> = Vec::new();
+    let mut digits = false;
+    let mut combining_acute = false;
+    let mut latin_i = false;
+    for ch in text.chars() {
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        if matches!(lower, 'ы' | 'э' | 'ъ' | 'ё') {
+            if !russian.contains(&lower) {
+                russian.push(lower);
+            }
+        } else if ch.is_ascii_digit() {
+            digits = true;
+        } else if matches!(ch, 'i' | 'I') {
+            latin_i = true;
+        } else if ch.is_ascii_alphabetic() {
+            let lower = ch.to_ascii_lowercase();
+            if !latin.contains(&lower) {
+                latin.push(lower);
+            }
+        } else if ch == '\u{0301}' {
+            combining_acute = true;
+        }
+    }
+    let mut warnings = Vec::new();
+    if combining_acute {
+        warnings.push(
+            "Combining acute U+0301 is normalized to '+' before the stressed vowel".to_owned(),
+        );
+    }
+    if latin_i {
+        warnings.push("Latin 'i' is normalized to Ukrainian 'і'".to_owned());
+    }
+    if !russian.is_empty() {
+        let list = russian
+            .iter()
+            .map(char::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        warnings.push(format!(
+            "Russian-only letters in Ukrainian text: {list} (use Ukrainian letters)"
+        ));
+    }
+    if !latin.is_empty() {
+        let list = latin
+            .iter()
+            .map(char::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        warnings.push(format!(
+            "Latin letters are ignored by the Ukrainian text frontend: {list}"
+        ));
+    }
+    if digits {
+        warnings.push("Digits are ignored by the Ukrainian text frontend".to_owned());
+    }
+    warnings
 }
 
 /// `clean_star_text`: kollabiert Whitespace, entfernt Leerzeichen um `^` und
@@ -479,6 +603,72 @@ mod tests {
         assert_eq!(as_string(&prepared.clean), "ж");
         assert!(prepared.has_text);
         assert_eq!(as_string(&prepare_text_input(&config, "ЁЖ").sentence), "ёж");
+    }
+
+    #[test]
+    fn ukrainian_normalization_handles_acute_and_latin_i() {
+        assert_eq!(
+            normalize_ukrainian_input("молоко\u{0301}").as_ref(),
+            "молок+о"
+        );
+        assert_eq!(
+            normalize_ukrainian_input("Привiт, Iрина").as_ref(),
+            "Привіт, Ірина"
+        );
+        assert_eq!(normalize_ukrainian_input("мо+локо").as_ref(), "мо+локо");
+        assert_eq!(normalize_ukrainian_input("\u{0301}").as_ref(), "");
+        assert!(matches!(
+            normalize_ukrainian_input("Привіт"),
+            Cow::Borrowed("Привіт")
+        ));
+    }
+
+    #[test]
+    fn ukrainian_frontends_receive_normalized_input() {
+        let text = normalize_ukrainian_input("Привiт, молоко\u{0301}!");
+        if let Some(config) = cis_config() {
+            assert_eq!(
+                as_string(&prepare_text_input(&config, &text).sentence),
+                "привіт, молок+о!"
+            );
+        }
+        if let Some(config) = v4_config() {
+            let sentence = as_string(&prepare_text_input(&config, &text).sentence);
+            assert!(
+                sentence.contains("priv8t") && sentence.contains("molok+o"),
+                "v4: {sentence:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ukrainian_input_warnings_report_russian_latin_digits_and_acute() {
+        let warnings = ukrainian_input_warnings("Привiт, ыэъё, abc 123, молоко\u{0301}");
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("Russian-only letters") && warning.contains('ы')),
+            "warnings: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|warning| warning.contains("Latin 'i'")),
+            "warnings: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("Latin letters") && warning.contains('a')),
+            "warnings: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|warning| warning.contains("Digits")),
+            "warnings: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|warning| warning.contains("U+0301")),
+            "warnings: {warnings:?}"
+        );
+        assert!(ukrainian_input_warnings("Привіт, світе").is_empty());
     }
 
     /// Pinnt Ist-Verhalten: Kombinierende Zeichen fehlen in `symbols` und fallen

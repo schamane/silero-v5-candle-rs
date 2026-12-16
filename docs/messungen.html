@@ -52,9 +52,9 @@ footer{margin-top:40px;color:var(--ink2);font-size:.9rem}
 <main>
 <header>
 <h1>Messungen: vor und nach der Optimierung</h1>
-<p class="lead">Silero v5 (<code>v5_ru</code>, Stimme <code>baya</code>) auf candle 0.11.1, Apple M1. Drei Code-Stände, je auf CPU und auf Metal, gleiche Eingaben, gleiches Messprogramm.</p>
+<p class="lead">Silero v5 (<code>v5_ru</code>, Stimme <code>baya</code>) auf candle 0.11.1, Apple Silicon. Drei Code-Stände, je auf CPU und auf Metal, gleiche Eingaben, gleiches Messprogramm.</p>
 <dl class="meta">
-<dt>Maschine</dt><dd>Apple M1 (8 Kerne), 16 GiB, macOS 27.2.1</dd>
+<dt>Maschine</dt><dd>Apple Silicon (8 Kerne), 16 GiB, macOS 27.2.1</dd>
 <dt>Toolchain</dt><dd>rustc 1.100.0 (0ef1bc386 2026-11-09), candle 0.11.1, <code>--release</code></dd>
 <dt>Datum</dt><dd>2026-11-16</dd>
 <dt>Last</dt><dd>Load Average (1 min) zu Beginn jeder Serie: 2,79 bis 3,97 (Warteschwelle: unter 4). Der Wert enthält den eben beendeten Messlauf; 5 min und 15 min lagen zu Beginn bei 4–6 und fielen auf etwa 4 bis 4,5. Im Hintergrund liefen Browser und Fenster-Server. Metal streut deshalb stärker als CPU.</dd>
@@ -207,7 +207,7 @@ sbench dump &lt;cpu|metal&gt; &lt;short|long|corpus&gt; datei.f32      # Audio f
 <text x="300.3" y="234.0" text-anchor="middle" class="grp">Corpus</text>
 <line x1="52" x2="350" y1="218" y2="218" class="base"/></svg></figure>
 <table><thead><tr><th>Zustand C</th><th class="n">CPU ms</th><th class="n">Metal ms</th><th class="n">CPU RTF</th><th class="n">Metal RTF</th><th class="n">CPU / Metal</th></tr></thead><tbody><tr><td>kurz, 1 Chunk</td><td class="n">45,7<small> (45,6–46,2)</small></td><td class="n">29,2<small> (27,1–32,7)</small></td><td class="n">0,0214</td><td class="n">0,0137</td><td class="n">1,56×</td></tr><tr><td>lang, 1 Chunk</td><td class="n">345<small> (336–352)</small></td><td class="n">282<small> (245–291)</small></td><td class="n">0,0156</td><td class="n">0,0127</td><td class="n">1,23×</td></tr><tr><td>Corpus, <code>synthesize_text</code> (parallele Chunks)</td><td class="n">694<small> (669–744)</small></td><td class="n">666<small> (555–704)</small></td><td class="n">0,0118</td><td class="n">0,0114</td><td class="n">1,04×</td></tr><tr><td>Corpus, <code>synthesize_chunks</code> (sequenziell)</td><td class="n">1 132<small> (1 085–1 169)</small></td><td class="n">812<small> (685–846)</small></td><td class="n">0,0193</td><td class="n">0,0139</td><td class="n">1,39×</td></tr></tbody></table><table><thead><tr><th>Zustand A (nur <code>synthesize_text</code>, sequenziell)</th><th class="n">CPU ms</th><th class="n">Metal ms</th><th class="n">CPU / Metal</th></tr></thead><tbody><tr><td>kurz</td><td class="n">60,1</td><td class="n">50,0</td><td class="n">1,20×</td></tr><tr><td>lang</td><td class="n">491</td><td class="n">429</td><td class="n">1,15×</td></tr><tr><td>Corpus</td><td class="n">1 474</td><td class="n">1 327</td><td class="n">1,11×</td></tr></tbody></table>
-<p>Was die Daten sagen: Auf diesem Basis-M1 ist Metal bei einem einzelnen Chunk schneller (kurz 1,56×, lang 1,23×). Beim Corpus mit parallelen Chunks liegen CPU (694 ms) und Metal (666 ms) im Median dicht beieinander, und die Rundenbereiche überlappen sich (CPU 669–744, Metal 555–704 ms). Die Messung zeigt hier keinen klaren Sieger. Sequenziell über <code>synthesize_chunks</code> ist Metal deutlich schneller als die CPU; die Parallelisierung hilft der CPU stärker (sequenziell 1 132 ms auf 694 ms) als Metal (812 ms auf 666 ms).</p>
+<p>Was die Daten sagen: Auf dieser 8-Kern-Maschine ist Metal bei einem einzelnen Chunk schneller (kurz 1,56×, lang 1,23×). Beim Corpus mit parallelen Chunks liegen CPU (694 ms) und Metal (666 ms) im Median dicht beieinander, und die Rundenbereiche überlappen sich (CPU 669–744, Metal 555–704 ms). Die Messung zeigt hier keinen klaren Sieger. Sequenziell über <code>synthesize_chunks</code> ist Metal deutlich schneller als die CPU; die Parallelisierung hilft der CPU stärker (sequenziell 1 132 ms auf 694 ms) als Metal (812 ms auf 666 ms).</p>
 </section>
 
 <section id="laden">

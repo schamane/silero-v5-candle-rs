@@ -142,6 +142,14 @@ impl UkSilero {
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
+    /// Returns Ukrainian input warnings for `text` and `voice` as a JSON array
+    /// of strings. Empty for Russian or unknown voices.
+    #[wasm_bindgen]
+    pub fn warnings(&self, text: &str, voice: &str) -> Result<String, JsValue> {
+        serde_json::to_string(&self.model.input_warnings(text, voice))
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
     /// Splits `text` and resets the chunk cursor. Returns the number of chunks.
     #[wasm_bindgen]
     pub fn prepare(&mut self, text: &str, voice: &str, limit: usize) -> Result<usize, JsValue> {

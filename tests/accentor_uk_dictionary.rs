@@ -64,6 +64,41 @@ fn v5_ukrainian_dictionary_stresses_unknown_word_and_keeps_explicit_mark() {
 }
 
 #[test]
+fn v5_ukrainian_input_normalizes_and_reports_warnings() {
+    let Some(model) = load_model() else { return };
+    let accented = model
+        .accent_text("Привiт, молоко\u{0301}!", "ukr_igor")
+        .expect("Betonung");
+    assert!(
+        accented.contains("прив+іт") && accented.contains("молок+о"),
+        "Normalisierung fehlt: {accented:?}"
+    );
+    let warnings = model.input_warnings("Привiт, ыэ, abc 123, молоко\u{0301}", "ukr_igor");
+    assert!(warnings.iter().any(|w| w.contains("Russian-only")));
+    assert!(warnings.iter().any(|w| w.contains("Latin 'i'")));
+    assert!(warnings.iter().any(|w| w.contains("Digits")));
+    assert!(warnings.iter().any(|w| w.contains("U+0301")));
+    assert!(
+        model.input_warnings("Привiт, ы", "ru_igor").is_empty(),
+        "russischer Pfad darf keine ukrainischen Warnungen liefern"
+    );
+    assert!(model.input_warnings("Привiт", "no_such_voice").is_empty());
+}
+
+#[test]
+fn v5_dictionary_prefers_full_hyphenated_entry() {
+    let Some(model) = load_model() else { return };
+    let model = model
+        .with_ukrainian_dictionary("абу\t3\nабу-дабі\t1\nдабі\t2\n")
+        .expect("Wörterbuch wird angehängt");
+    let accented = model.accent_text("абу-дабі", "ukr_igor").expect("Betonung");
+    assert!(
+        accented.contains("+абу-") && !accented.contains("аб+у"),
+        "volle Kompositform fehlt: {accented:?}"
+    );
+}
+
+#[test]
 fn v5_dictionary_clitics_stay_unmarked_with_option() {
     let Some(model) = load_model() else { return };
     let model = model

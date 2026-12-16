@@ -32,12 +32,12 @@ laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
   Hörtest auf der finalen Pipeline (2026-12-16) ist **Seed 176 der Default**,
   weil sein emotionales Profil der E7-D-Referenz (nicht geseedete Python-Dropout-
   Aufnahme) am nächsten kommt. Der Golden-Test verwendet Seed 176.
-- Latenz (Messtag 2026-12-15, noch mit Seed 1, `docs/messungen-familien.md`):
-  warm CPU 0,45 s (RTF 0,241) bzw. warm Metal 0,20 s (RTF 0,105) für den
-  kurzen Text; lang 3,41 s CPU bzw. 1,46 s Metal, Corpus parallel 6,38 s CPU
-  bzw. 6,35 s Metal.
+- Latenz (Messtag 2026-12-16, Seed 176, `docs/messungen-familien.md`):
+  warm CPU 0,38 s (RTF 0,207) bzw. warm Metal 0,19 s (RTF 0,104) für den
+  kurzen Text; lang 2,96 s CPU bzw. 1,45 s Metal, Corpus parallel 5,94 s CPU
+  bzw. 5,94 s Metal.
   Der erste Metal-Lauf in einem frischen Prozess bezahlt zusätzlich die
-  Shader-Kompilierung (3,41 s Laden + 3,96 s erste Synthese für 1,88 s Audio),
+  Shader-Kompilierung (3,01 s Laden + 3,91 s erste Synthese für 1,84 s Audio),
   deshalb bleibt `DeviceChoice::Auto` für `mykyta_v2` auf der CPU; explizites
   `metal` nutzt den warmen GPU-Pfad.
 - Metal: funktioniert; der Smoke-Test `mykyta_v2_metal_matches_cpu` vergleicht
@@ -164,8 +164,8 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
 
 ## Risiken
 
-- Der autoregressive Decoder ist langsamer als v4/v5 (RTF 0,241 kurz auf CPU,
-  0,105 warm auf Metal); ein kalter Metal-Start kompiliert die Shader, deshalb
+- Der autoregressive Decoder ist langsamer als v4/v5 (RTF 0,207 kurz auf CPU,
+  0,104 warm auf Metal); ein kalter Metal-Start kompiliert die Shader, deshalb
   bleibt `DeviceChoice::Auto` auf der CPU. WASM ist über `loadV2` möglich, aber
   wegen der Paketgröße kein Standardpfad.
 - Die Frame-Obergrenze `ids.len() * 25 / 4` ist eine Heuristik; kurze und lange

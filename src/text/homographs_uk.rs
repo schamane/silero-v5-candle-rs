@@ -96,10 +96,9 @@ const PLURAL_CUES: &[&str] = &[
     "твої",
 ];
 
-/// Possessivformen, die vor `слова` eindeutig den Plural lesen, vor `книжки`
-/// aber auch Genitiv Singular sein können (`немає його книжки`).
-const WORD_POSSESSIVE_CUES: &[&str] = &["його", "її"];
-
+// `його`/`її` vor `слова` sind nicht eindeutig: `його слова звучали` ist
+// Nominativ Plural, `немає його слова` dagegen Genitiv Singular. Die
+// Plurallesart braucht deshalb ein zusätzliches Signal wie ein Pluralverb.
 const WORD_PLURAL_VERBS: &[&str] = &[
     "звучали",
     "звучать",
@@ -148,11 +147,7 @@ pub(crate) fn override_position(tokens: &[Token], index: usize) -> Option<usize>
         return Some(3); // мук+а
     }
 
-    if word_is(token, "слова")
-        && (any(prev, PLURAL_CUES)
-            || any(prev, WORD_POSSESSIVE_CUES)
-            || any(next, WORD_PLURAL_VERBS))
-    {
+    if word_is(token, "слова") && (any(prev, PLURAL_CUES) || any(next, WORD_PLURAL_VERBS)) {
         return Some(4); // слов+а
     }
 
@@ -201,6 +196,13 @@ mod tests {
         assert_eq!(position("його слова звучали", "слова"), Some(4));
         assert_eq!(position("ці слова", "слова"), Some(4));
         assert_eq!(position("немає слова", "слова"), None);
+    }
+
+    #[test]
+    fn possessive_alone_does_not_force_plural() {
+        assert_eq!(position("немає його слова", "слова"), None);
+        assert_eq!(position("не чути її слова", "слова"), None);
+        assert_eq!(position("я пам'ятаю його слова", "слова"), None);
     }
 
     #[test]

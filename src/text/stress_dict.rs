@@ -160,6 +160,10 @@ impl StressDictionary {
     /// Wie [`StressDictionary::accent_uk`], aber lässt Klitika unmarkiert, wenn
     /// `skip_clitics` gesetzt ist. Explizite Marken im Eingabetext bleiben auch
     /// bei Klitika erhalten, weil sie vor dem Wörterbuch erkannt werden.
+    ///
+    /// `hyphen_parts` teilt Wortformen wie `абу-дабі` vor dem Wörterbuch in
+    /// Einzelteile. Zunächst wird deshalb die zusammengesetzte Form gesucht;
+    /// erst wenn sie fehlt, werden die Teile einzeln betont.
     pub(crate) fn accent_uk_with_clitics(
         &self,
         sentence: &[char],
@@ -167,12 +171,49 @@ impl StressDictionary {
     ) -> Vec<char> {
         let tokens = tokenize_uk(sentence);
         let mut output = Vec::with_capacity(sentence.len());
-        for (index, token) in tokens.iter().enumerate() {
-            if !token.process
-                || token.clean.contains(&'+')
-                || (skip_clitics && is_clitic(&token.clean))
-            {
+        let mut index = 0;
+        while index < tokens.len() {
+            let token = &tokens[index];
+            if !token.process {
                 output.extend(&token.raw);
+                index += 1;
+                continue;
+            }
+
+            if token.clean.last() == Some(&'-') {
+                let mut end = index;
+                while end + 1 < tokens.len()
+                    && tokens[end].process
+                    && tokens[end].clean.last() == Some(&'-')
+                    && tokens[end + 1].process
+                {
+                    end += 1;
+                }
+                if end > index && tokens[end].clean.last() != Some(&'-') {
+                    let raw: Vec<char> = tokens[index..=end]
+                        .iter()
+                        .flat_map(|part| part.raw.iter().copied())
+                        .collect();
+                    let clean: Vec<char> = tokens[index..=end]
+                        .iter()
+                        .flat_map(|part| part.clean.iter().copied())
+                        .collect();
+                    if !clean.contains(&'+') {
+                        let lookup = lookup_key(&clean);
+                        if let Some(position) = self.stress(&lookup) {
+                            output.extend_from_slice(&raw[..position.min(raw.len())]);
+                            output.push('+');
+                            output.extend_from_slice(&raw[position.min(raw.len())..]);
+                            index = end + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            if token.clean.contains(&'+') || (skip_clitics && is_clitic(&token.clean)) {
+                output.extend(&token.raw);
+                index += 1;
                 continue;
             }
             let lookup = lookup_key(&token.clean);
@@ -180,12 +221,14 @@ impl StressDictionary {
                 .or_else(|| self.stress(&lookup))
             else {
                 output.extend(&token.raw);
+                index += 1;
                 continue;
             };
             let at = position.min(token.raw.len());
             output.extend_from_slice(&token.raw[..at]);
             output.push('+');
             output.extend_from_slice(&token.raw[at..]);
+            index += 1;
         }
         output
     }
@@ -273,12 +316,24 @@ mod tests {
     }
 
     #[test]
+    fn ukrainian_dictionary_prefers_full_hyphenated_entry() {
+        let dictionary = parsed_uk("абу\t3\nабу-дабі\t1\nдабі\t2\n");
+        let text: Vec<char> = "абу-дабі, аб+у-д+абі".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "+абу-дабі, аб+у-д+абі");
+        let fallback: Vec<char> = "абу-дабі".chars().collect();
+        let parts_only = parsed_uk("абу\t3\nдабі\t2\n");
+        let got: String = parts_only.accent_uk(&fallback).into_iter().collect();
+        assert_eq!(got, "аб+у-д+абі");
+    }
+
+    #[test]
     fn ukrainian_homographs_use_context_and_keep_dictionary_defaults() {
         let dictionary = parsed_uk("замок\t4\nкнижки\t3\nмука\t2\nслова\t3\n");
         let text: Vec<char> = concat!(
             "Старовинний замок, навісний замок, ",
             "пшенична мука, гірка мука, ",
-            "його слова звучали, немає слова, ",
+            "його слова звучали, немає слова, немає його слова, ",
             "ці книжки, обкладинка книжки."
         )
         .chars()
@@ -289,7 +344,7 @@ mod tests {
             concat!(
                 "Старовинний з+амок, навісний зам+ок, ",
                 "пшенична мук+а, гірка м+ука, ",
-                "його слов+а звучали, немає сл+ова, ",
+                "його слов+а звучали, немає сл+ова, немає його сл+ова, ",
                 "ці книжк+и, обкладинка кн+ижки."
             )
         );

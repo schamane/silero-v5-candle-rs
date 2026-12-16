@@ -11,9 +11,9 @@
 use std::path::Path;
 
 use candle_core::{Device, Tensor};
-use silero_v5_candle::Silero;
 #[cfg(all(feature = "metal", target_os = "macos"))]
 use silero_v5_candle::default_device;
+use silero_v5_candle::{Silero, StressOptions};
 
 const TEXT: &str = "Я любл+ю нос+ити в+оду.";
 const VOICE: &str = "mykyta";
@@ -113,6 +113,62 @@ fn mykyta_v2_file_dictionary_is_loaded_automatically() {
     assert!(
         accented.contains("р+уку"),
         "руку nicht aus dem Dateiwörterbuch betont: {accented:?}"
+    );
+}
+
+#[test]
+fn mykyta_v2_dictionary_respects_skip_clitics_option() {
+    if cfg!(debug_assertions) {
+        skip("mykyta_v2-Klitiktest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2");
+    if !dir.join("acoustic.safetensors").is_file() {
+        skip("models/mykyta-v2 fehlt");
+        return;
+    }
+    let model = Silero::load_reference_with_device(&dir, &Device::Cpu)
+        .expect("mykyta_v2-Referenzmodell lädt")
+        .with_ukrainian_dictionary("вдома\t3\nвона\t4\nсказала\t5\n")
+        .expect("Wörterbuch wird angehängt");
+    let default = model
+        .accent_text("Вона сказала вдома.", VOICE)
+        .expect("Standardbetonung");
+    assert!(
+        default.contains("вон+а") && default.contains("сказ+ала"),
+        "Standardbetonung fehlt: {default:?}"
+    );
+    let mut options = StressOptions::default();
+    options.skip_clitics = true;
+    let skipped = model
+        .with_stress_options(options)
+        .accent_text("Вона сказала вдома.", VOICE)
+        .expect("Klitika übersprungen");
+    assert!(
+        !skipped.contains("вон+а") && skipped.contains("сказ+ала"),
+        "skip_clitics nicht angewandt: {skipped:?}"
+    );
+}
+
+#[test]
+fn mykyta_v2_normalizes_acute_and_latin_i_before_dictionary() {
+    if cfg!(debug_assertions) {
+        skip("mykyta_v2-Normalisierungstest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2");
+    if !dir.join("stress_dict.tsv").is_file() {
+        skip("models/mykyta-v2/stress_dict.tsv fehlt");
+        return;
+    }
+    let model =
+        Silero::load_with_device(&dir, &Device::Cpu).expect("mykyta_v2-Modell mit Wörterbuch lädt");
+    let accented = model
+        .accent_text("Привiт, молоко\u{0301}.", VOICE)
+        .expect("Normalisierung");
+    assert!(
+        accented.contains("прив+іт") && accented.contains("молок+о"),
+        "Normalisierung vor dem Wörterbuch fehlt: {accented:?}"
     );
 }
 

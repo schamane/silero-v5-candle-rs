@@ -37,7 +37,7 @@ Not affiliated with or endorsed by Silero.
   default and only compiles on Apple targets; elsewhere build with
   `--no-default-features` for the CPU-only variant.
 - Optional on macOS: Apple Accelerate via `--features accelerate` (CPU BLAS;
-  about 1.7–1.9× faster than candle's pure-Rust CPU GEMM on an M1 in earlier measurements, not re-measured).
+  about 1.7–1.9× faster than candle's pure-Rust CPU GEMM on Apple Silicon in earlier measurements, not re-measured).
 - Model files under `models/silero-v5-ru/`, `models/silero-v5-cis-ext/`,
   `models/silero-v5-cis-base-nostress/`, `models/silero-v4-ua/` and/or
   `models/mykyta-v2/` (not in git, see below)
@@ -75,9 +75,9 @@ cleanly when no Metal device is available.
 
 The device can also be set with `SILERO_DEVICE=auto|cpu|metal` (read by `Silero::load` and
 the CLI; `--device` wins) or in code with `Silero::load_with_choice(dir, DeviceChoice::Cpu)`.
-On a base M1, Metal was faster for a single chunk (about 1.6x for a short and 1.2x for a long
-chunk); for multi-chunk text with parallel chunks, CPU and Metal were close in the measurements
-(see Performance).
+On Apple Silicon, Metal was faster for a single chunk in the 2026-12-16 measurements; for
+multi-chunk text the parallel path depends on the model: v5 is faster on Metal, v4_ua is faster
+on CPU, and mykyta_v2 is about equal (see Performance).
 
 Concurrency: on Metal a process-wide lock serialises the GPU stages (candle 0.11.1 can
 crash when buffers are released concurrently); the CPU ISTFT runs outside it. A Metal
@@ -113,8 +113,16 @@ bundled accentor) also reads an optional `stress_dict.tsv` from the package
 directory, or one attached with `Silero::with_ukrainian_dictionary`. Its
 dictionary and four homograph context rules run before the n-gram heads; explicit
 `+` marks win and `load_reference` stays dictionary-free for the Python goldens.
+The dictionary lookup tries a full hyphenated token (for example `абу-дабі`)
+before the separate hyphen parts, so multi-part entries are not shadowed by their
+parts. `його`/`її` before `слова` is not treated as an unambiguous plural cue:
+`немає його слова` keeps the genitive singular dictionary reading. The four
+homograph rules still decide only clear contexts (`замок`, `мука`, `слова`,
+`книжки`).
 `StressOptions::skip_clitics` (default `false`) can leave the Ukrainian clitic list
-unmarked; pass it through `Silero::with_stress_options`. The default stays `false`
+unmarked; pass it through `Silero::with_stress_options` or the CLI
+`--skip-clitics`. It applies to the Ukrainian n-gram accentor and to
+dictionary-backed `v4_ua`, `mykyta_v2` and v5 paths. The default stays `false`
 so the Python parity goldens are unchanged.
 
 `Silero::accent_text(text, voice)` marks stress with `+` **before** the stressed
@@ -133,7 +141,33 @@ with the n-gram accentor alone and 60/60 with a `stress_dict.tsv` attached; the
 `mykyta_v2` path also scores 60/60 with the dictionary. The `автобус` case accepts
 the Wiktionary dictionary variant `авт+обус` alongside the gold `автоб+ус`.
 
-Both scores are reproducible and pinned by `tests/stress_hard.rs`:
+The scores above are reproducible and pinned by `tests/stress_hard.rs`; the
+held-out evaluation set `tests/data/stress_eval_uk.json` (60 new sentences in ten
+categories, including six homographs not covered by the four context rules) is
+separate and must not be used to tune those rules. On 2026-12-16 it measured
+53/60 with the v5 Ukrainian n-gram accentor (`ukr_igor`, no dictionary) and 54/60
+with the dictionary (`mykyta_v2`); all six held-out homographs missed with the
+single-reading dictionary. Dictionary target coverage was 60/60, sentence token
+coverage 80.5% and type coverage 87.4%. Report it with:
+
+```sh
+cargo run --release --example accent_suite -- models/silero-v5-cis-base-nostress \
+    tests/data/stress_eval_uk.json ukr_igor > /tmp/uk-eval-ngram.txt
+cargo run --release --example accent_suite -- models/mykyta-v2 \
+    tests/data/stress_eval_uk.json mykyta > /tmp/uk-eval-dict.txt
+python3 scripts/eval_stress_uk.py tests/data/stress_eval_uk.json \
+    --dictionary models/mykyta-v2/stress_dict.tsv \
+    --run ngram=/tmp/uk-eval-ngram.txt --run dict=/tmp/uk-eval-dict.txt
+```
+
+`scripts/audit_stress_dict.py` compares the optional dictionary with a second
+stress source (a TSV or an acute-accented word list such as lang-uk's
+`stress.txt`) and/or corpus/frequency files; it reports conflicting positions,
+comparison variants and missing high-frequency words without modifying data.
+A local 2026-12-16 audit against the 2.93M-line lang-uk list found 4,815
+position conflicts and 18,730 comparison variants among 475,943 common surface
+forms; that list's own licensing/provenance must be clarified before using it as
+a source (the script was used read-only for comparison).
 
 ```sh
 cargo test --release --test stress_hard -- --nocapture
@@ -206,7 +240,17 @@ uv run scripts/stress_uk.py examples/ukrainian-long.txt -o /tmp/ukrainian_stress
 ```
 
 The Rust text frontend maps typographic apostrophes to `'` and keeps `!`, `'` and
-dashes, which the original CIS filter used to drop.
+dashes, which the original CIS filter used to drop. For Ukrainian voices it also
+normalizes input before the dictionary and frontend: a combining acute `U+0301`
+after a Ukrainian vowel becomes `+` before that vowel, and Latin `i`/`I` become
+Ukrainian `і`/`І`. Russian `v5_ru` is unchanged. `Silero::input_warnings(text,
+voice)` and `ukrainian_input_warnings(text)` report remaining advisories
+(Russian-only letters `ы/э/ъ/ё`, other Latin letters, digits, `U+0301` and Latin
+`i`); the CLI prints them on stderr and the WASM bridge exposes
+`warnings(text, voice)` as a JSON array. `StressOptions::skip_clitics` also
+applies to the dictionary-backed `v4_ua`/`mykyta_v2` paths, so
+`silero --skip-clitics --model models/mykyta-v2 --voice mykyta ...` renders the
+same sentence without clitic marks.
 
 #### Female voice (Piper)
 
@@ -285,11 +329,11 @@ deterministic; `scripts/mykyta_v2_golden.py` generates a reference with the
 same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.005146, tolerance
 1e-2); seed 176 was chosen after a final-pipeline listening comparison against
 the E7-D reference. The decoder is capped at `ids.len() * 25 / 4` frames
-(50–1000). In the 2026-12-15 benchmark (then seed 1), warm CPU synthesis of the
-short input took 0.45 s (RTF 0.241) and warm Metal 0.20 s (RTF 0.105); the first
-Metal synthesis in a fresh process pays ~3.4 s load plus ~4.0 s shader
-compilation, so `DeviceChoice::Auto` stays on the CPU for `mykyta_v2` and only
-an explicit `metal` forces the GPU. The optional
+(50–1000). In the 2026-12-16 benchmark with seed 176, warm CPU synthesis of the
+short input took 0.38 s (RTF 0.207) and warm Metal 0.19 s (RTF 0.104); the first
+Metal synthesis in a fresh process pays ~3.0 s load plus ~3.9 s shader
+compilation for 1.84 s of audio, so `DeviceChoice::Auto` stays on the CPU for
+`mykyta_v2` and only an explicit `metal` forces the GPU. The optional
 Ukrainian `stress_dict.tsv` is applied before the mykyta_v2 text frontend just
 like for v4_ua; explicit `+` marks win. Generate it with
 `scripts/export_stress_dict.py --lang uk ... models/mykyta-v2/stress_dict.tsv`
@@ -316,7 +360,11 @@ open listening/uk
 
 The generated WAVs are gitignored. The manual `+` test lines are not a general
 stress dictionary; use the pairs to hear whether the accentor or the voice is
-the dominant problem. The implementation plan is in `docs/uk-quality-plan.md`.
+the dominant problem. `./listening/clitics-exp.sh` (or `make listen-clitics`)
+renders a blind A/B set for the clitic policy in `listening/uk/clitics/`:
+`mykyta_v2` with dictionary, default stress versus `--skip-clitics`; the mapping
+is in `listening/uk/clitics-map.tsv` and should be opened only after listening.
+The implementation plan is in `docs/uk-quality-plan.md`.
 
 ## Model files
 
@@ -368,7 +416,7 @@ cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder,
 cargo test --release --test mykyta_lengths         # short/long bounds and chunk-boundary determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences
 cargo test --release --test accent_dictionary      # optional stress_dict.tsv + accent_text
-cargo test --release --test accentor_uk_dictionary # v5 UK dictionary, voice gating, stress options
+cargo test --release --test accentor_uk_dictionary # v5 UK dictionary, hyphen lookup, normalization, warnings, stress options
 cargo test --release --test mykyta_source_accent    # source-level mykyta accent_text
 cargo test --release --test parallel               # synthesize_chunks vs synthesize_text, bit-identical
 cargo test --release --test metal_vs_cpu           # Metal against CPU audio (macOS, Metal)
@@ -410,9 +458,13 @@ strings. `chunks_match_python` is a regression snapshot of
 
 ## Performance
 
-Apple M1 (8 Cores, 16 GiB), macOS 27.2.1, rustc 1.100.0, candle 0.11.1, `--release`, Stimme `baya`.
+Die folgende russische A/B/C-Messreihe ist historisch (2026-11-16, frühere 8-Kern-Maschine
+mit 16 GiB): Apple Silicon (8 Cores, 16 GiB), macOS 27.2.1, rustc 1.100.0, candle 0.11.1,
+`--release`, Stimme `baya`. Die aktuellen Messungen vom 2026-12-16 auf Apple Silicon
+(12 Kerne, 32 GiB) stehen unter [Ukrainian](#ukrainian-v5_cis_base_nostress-ukr_igor) und
+[All model families](#all-model-families-2026-12-16).
 `MAX_PARALLEL_CHUNKS` ist 8 für v5; v4_ua nutzt 4, weil die Kernel-11-Convs viel
-`im2col`-Scratch brauchen (Entwicklungsmessung 1,73 GiB bei 8, 0,84 GiB bei 2; aktueller 4-Thread-Default 1,17–1,20 GiB, Median 1,19 GiB, Rohdaten `v4.rss`).
+`im2col`-Scratch brauchen (Entwicklungsmessung 1,73 GiB bei 8, 0,84 GiB bei 2; aktueller 4-Thread-Default 1,18–1,20 GiB, Median 1,19 GiB, Rohdaten `v4.rss`).
 Die Chunks laufen auf CPU und Metal parallel.
 
 Gemessen am 2026-11-16 auf dem Endstand (Median aus 55 Läufen (Laden: 45), 5 Runden, je 2 Aufwärmläufe),
@@ -490,33 +542,34 @@ convolutions.
 
 ### Ukrainian (`v5_cis_base_nostress`, `ukr_igor`)
 
-Gleiche Maschine und Methodik wie oben, gemessen am 2026-12-05
-(Median aus 55 Läufen, 5 Runden, je 2 Aufwärmläufe, erster Metal-Prozess verworfen),
-Stimme `ukr_igor`, ohne `stress_dict.tsv`. Eingaben: kurz = 34 Zeichen (2,74 s Audio),
-lang = 307 Zeichen (24,11 s), Corpus = erste 20 Zeilen von `tests/corpus_uk.txt`
-(757 Zeichen, 53,13 s, parallele Chunks).
+Gemessen am 2026-12-16 auf Apple Silicon (12 Kerne, 32 GiB), macOS 27.3,
+rustc 1.100.1, candle 0.11.1 (Median aus 55 Läufen, 5 Runden, je 2 Aufwärmläufe,
+erster Metal-Prozess verworfen), Stimme `ukr_igor`, ohne `stress_dict.tsv`.
+Eingaben: kurz = 34 Zeichen (2,74 s Audio), lang = 307 Zeichen (24,11 s),
+Corpus = erste 20 Zeilen von `tests/corpus_uk.txt` (757 Zeichen, 53,13 s,
+parallele Chunks).
 
 | Eingabe | CPU ms | Metal ms | RTF CPU | RTF Metal | Faktor CPU / Metal |
 |---|---:|---:|---:|---:|---:|
-| kurz | 49,4 | 30,4 | 0,0180 | 0,0111 | 1,63× |
-| lang | 334,9 | 242,1 | 0,0139 | 0,0100 | 1,38× |
-| Corpus, parallel | 616,7 | 550,9 | 0,0116 | 0,0104 | 1,12× |
+| kurz | 54,5 | 8,6 | 0,0199 | 0,0032 | 6,32× |
+| lang | 417,1 | 60,4 | 0,0173 | 0,0025 | 6,90× |
+| Corpus, parallel | 333,1 | 173,0 | 0,0063 | 0,0033 | 1,93× |
 
 Methodik, Streubereiche und Rundenmediane: [docs/messungen-uk.md](docs/messungen-uk.md),
 Rohdaten: [docs/messungen-uk-rohdaten.json](docs/messungen-uk-rohdaten.json).
-Die ukrainischen Zahlen sind wegen Modell, Stimme und Texten nicht direkt mit den
-russischen oben vergleichbar.
+Die ukrainischen Zahlen sind wegen Modell, Stimme und Texten nicht direkt mit der
+historischen russischen Messreihe oben vergleichbar.
 
-### All model families (2026-12-15)
+### All model families (2026-12-16)
 
 A comparable CPU/Metal measurement of `v5_ru`, `v4_ua` and `mykyta_v2` with
-`benches/sbench.rs` (short, long, parallel corpus; warm Metal and cold-start
-mykyta Metal) is in [docs/messungen-familien.md](docs/messungen-familien.md),
-with raw runs in
+`benches/sbench.rs` (short, long, parallel corpus; seed 176; warm Metal and
+cold-start mykyta Metal) is in
+[docs/messungen-familien.md](docs/messungen-familien.md), with raw runs in
 [docs/messungen-familien-rohdaten.json](docs/messungen-familien-rohdaten.json).
-It also records that warm Metal is faster for `mykyta_v2`, while the first cold
-Metal synthesis pays the shader compilation and `DeviceChoice::Auto` therefore
-stays on the CPU.
+It records warm Metal speedups for v5 and mykyta_v2, the CPU/Metal split for
+v4_ua, and that the first cold Metal synthesis pays the shader compilation and
+`DeviceChoice::Auto` therefore stays on the CPU.
 
 ## WebAssembly
 
@@ -534,9 +587,10 @@ istft_window, accentor, ngrams, dictionary)` additionally attaches a UTF-8
 `loadV4WithDictionary(config, acoustic, dictionary)`. For mykyta_v2 use
 `loadV2(config, acoustic)` or `loadV2WithDictionary(config, acoustic,
 dictionary)`. `hasAccentorFor(voice)` and `voices()` (JSON array) expose the
-accentor gating and speaker list; `prepare` rejects an unknown voice and a known
-voice for which a loaded language-gated accentor does not apply. The constructor
-rejects v4/mykyta packages.
+accentor gating and speaker list; `warnings(text, voice)` returns a JSON array
+of Ukrainian input warnings (empty for Russian or unknown voices); `prepare`
+rejects an unknown voice and a known voice for which a loaded language-gated
+accentor does not apply. The constructor rejects v4/mykyta packages.
 
 ```sh
 cargo build --manifest-path wasm/Cargo.toml \
@@ -567,7 +621,7 @@ the external runtime links are in the table.
 | Ukrainian accentor port (`silero-stress`) | MIT | [`legal/MIT-silero-stress.txt`](legal/MIT-silero-stress.txt) |
 | optional Piper voice `uk_UA-tetiana-high` (not in the repo), trained on `ukrainian-tts-datasets` | Apache-2.0 | [`legal/Apache-2.0.txt`](legal/Apache-2.0.txt) |
 | optional Piper runtime `piper-tts` + espeak-ng (external, not distributed) | GPL-3.0-or-later | [Piper COPYING](https://github.com/OHF-Voice/piper1-gpl/blob/main/COPYING); [espeak-ng COPYING](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING) |
-| `tests/data/stress_hard*.json`, results, `tests/corpus_uk.txt` | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
+| `tests/data/stress_hard*.json`, `tests/data/stress_eval_uk.json`, results, `tests/corpus_uk.txt` | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
 | optional `stress_dict.tsv` (not in the repo) | CC BY-SA 4.0 | [`legal/CC-BY-SA-4.0.txt`](legal/CC-BY-SA-4.0.txt) |
 
 The MIT-licensed portions remain available under MIT; their notices are
