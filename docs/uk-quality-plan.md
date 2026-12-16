@@ -164,8 +164,9 @@ Effort: 1–2 days native, +0.5–1 day WASM.
 - Done: `listening/clitics-exp.sh` (`make listen-clitics`) renders a blind A/B
   set with `mykyta_v2` + dictionary, default versus `--skip-clitics`, mapping
   in `listening/uk/clitics-map.tsv`.
-- Open: choose the player/CLI default from that listening test; currently the
-  default stays `false`.
+- Open (2026-12-17): the blind listening set is generated in
+  `listening/uk/clitics/` (mapping in `listening/uk/clitics-map.tsv`); choose
+  the player/CLI default after listening. The default stays `false`.
 - Do not simply strip all `+` marks: the CIS model was trained with stress
   marks; use listening and the hard suite.
 
