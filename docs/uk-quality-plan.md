@@ -318,9 +318,14 @@ of the 542,260-entry dictionary with the 2.93M-line lang-uk `stress.txt`
 (2,852,325 marked entries) found 4,815 position conflicts and 18,730 entries
 where the comparison has multiple readings among 475,943 common words;
 2,376,382 comparison words are absent from our dictionary and 66,317 of ours
-are absent there. lang-uk is based on ULIF dictionaries and has no root
-`LICENSE` file in the repository, so its provenance/licensing must be resolved
-before it can be used as a source rather than an offline audit reference.
+are absent there. Provenance check (2026-12-17):
+`lang-uk/ukrainian-word-stress-dictionary` has no `LICENSE` file (GitHub reports
+`license: null`) and its README attributes the data to ULIF's «Словники
+України». The separate `lang-uk/ukrainian-word-stress` package is MIT-licensed
+and bundles a derived `stress.trie`; that is the only documented open-license
+distribution of this data, but the ULIF attribution still applies and the data
+has not been adopted as a dictionary source. Until licensing is confirmed with
+lang-uk/ULIF, keep the raw list as a read-only audit reference only.
 
 ## Decision gates
 
