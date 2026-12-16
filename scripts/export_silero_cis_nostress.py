@@ -26,6 +26,7 @@ from torch.package import PackageImporter
 from export_silero_cis import (
     KEEP_PREFIXES,
     contiguous,
+    ext_alph_fields,
     run_pipeline,
     sha256,
     write_safetensors,
@@ -35,6 +36,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "models/silero-v5-cis-base-nostress"
 EXPECTED_SHA256 = "0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761"
 VOICE = "ukr_igor"
+EXT_VOICE = "aze_gamat"
+EXT_TEXT = "S+alam, necəs+ən?"
 TEXTS = [
     "Я з раннього дитинства дуже люблю слухати цікаві казки.",
     "Я з раннього дитинства дуже люблю слухати цікаві к+азки.",
@@ -111,6 +114,7 @@ def main() -> None:
         "point_id": int(tsm.point_id),
         "comma_ids": [int(x) for x in tsm.comma_ids],
     }
+    config.update(ext_alph_fields(part))
     if all((OUT / name).is_file() for name in ("accentor.safetensors", "ngrams.txt")):
         config["accentor"] = {"lang": "ukr"}
     else:
@@ -144,9 +148,38 @@ def main() -> None:
         print(f"golden {index}: {accented}", file=sys.stderr)
     (golden / "text.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    ext_lang = EXT_VOICE.split("_")[0]
+    prepared_ext, _, has_ext_text = part.prepare_text_input(EXT_TEXT, ext_lang)
+    if not has_ext_text:
+        raise SystemExit(f"ext_alph-Text ohne sprechbare Zeichen: {EXT_TEXT!r}")
+    ext_stages = run_pipeline(part, tsm, EXT_TEXT, EXT_VOICE, ext_lang)
+    ext_reference = part.apply_tts(text=EXT_TEXT, speaker=EXT_VOICE, sample_rate=48000)
+    if ext_stages["audio"].shape != ext_reference.shape or not torch.equal(
+        ext_stages["audio"], ext_reference
+    ):
+        raise SystemExit(
+            f"ext_alph-Pipeline differs from apply_tts for {EXT_TEXT!r}: "
+            f"{tuple(ext_stages['audio'].shape)} vs {tuple(ext_reference.shape)}"
+        )
+    write_safetensors(golden / "ext-0.safetensors", ext_stages)
+    (golden / "ext.json").write_text(
+        json.dumps(
+            {
+                "text": EXT_TEXT,
+                "prepared": prepared_ext,
+                "voice": EXT_VOICE,
+                "lang": ext_lang,
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(f"golden ext_alph: {prepared_ext}", file=sys.stderr)
+
     print(
         f"wrote {OUT}: {len(state)} tensors, {len(window)} window values, "
-        f"{len(TEXTS)} goldens",
+        f"{len(TEXTS)} goldens + ext_alph",
         file=sys.stderr,
     )
 

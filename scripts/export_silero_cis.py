@@ -63,6 +63,31 @@ def write_safetensors(path: Path, tensors: dict[str, torch.Tensor]) -> None:
     save_file({name: contiguous(value) for name, value in tensors.items()}, str(path))
 
 
+def ext_alph_fields(part) -> dict:
+    """Return the `alphabet`/`ext_alph` fields for `config.json`.
+
+    Upstream iterates characters, so multi-character keys in `ext_alph` never
+    match and are dropped from the exported table.
+    """
+    ext_alph = getattr(part, "ext_alph", None) or {}
+    if not ext_alph:
+        return {}
+    alphabet = getattr(part, "alphabet", None)
+    if not alphabet:
+        raise SystemExit("ext_alph vorhanden, aber alphabet fehlt")
+    if not isinstance(alphabet, str):
+        alphabet = "".join(alphabet)
+    tables = {
+        str(lang): {
+            str(char): str(mapped)
+            for char, mapped in mapping.items()
+            if len(str(char)) == 1
+        }
+        for lang, mapping in ext_alph.items()
+    }
+    return {"alphabet": alphabet, "ext_alph": tables}
+
+
 def postprocess_durations(raw: torch.Tensor) -> torch.Tensor:
     dur = torch.exp(raw) - 1
     dur = torch.where(dur < 0, torch.zeros_like(dur), dur)
@@ -205,6 +230,7 @@ def main() -> None:
         "point_id": int(tsm.point_id),
         "comma_ids": [int(x) for x in tsm.comma_ids],
     }
+    config.update(ext_alph_fields(part))
     if all((OUT / name).is_file() for name in ACCENTOR_FILES):
         config["accentor"] = {"lang": "ukr"}
     else:

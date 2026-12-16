@@ -8,9 +8,11 @@ is unavailable or disabled. Russian (`v5_ru`), the CIS base model
 (`v5_cis_base_nostress`), `v5_cis_ext`, the experimental dedicated Ukrainian
 `v4_ua` and the quality winner `mykyta_v2` are supported. Both CIS packages can
 bundle the Ukrainian n-gram accentor; for `v5_cis_ext` it is optional and only
-applied to `ukr_*` voices. The other CIS languages in those packages are not
-wired up yet: they need the `ext_alph` conversion. `v4_ua` and `mykyta_v2` have
-no automatic stress model and use a direct 48 kHz HiFi-GAN/PQMF vocoder.
+applied to `ukr_*` voices. Text in the extended CIS alphabets is converted
+through the exported `ext_alph` tables (`aze`, `hye`, `kat`, `uzb`); the other
+CIS languages use their Cyrillic letters directly. Non-Ukrainian CIS voices have
+no accentor, so mark their stress with `+`. `v4_ua` and `mykyta_v2` have no
+automatic stress model and use a direct 48 kHz HiFi-GAN/PQMF vocoder.
 
 **This project is 100% AI-based.** All code, tests, benchmarks and documentation
 were written by AI coding agents; the maintainer directs the work, reviews the
@@ -252,6 +254,24 @@ applies to the dictionary-backed `v4_ua`/`mykyta_v2` paths, so
 `silero --skip-clitics --model models/mykyta-v2 --voice mykyta ...` renders the
 same sentence without clitic marks.
 
+#### Other CIS voices
+
+The CIS exports contain voices for other languages, such as aze_gamat,
+hye_zara, kat_vika, kaz_zhadyra, tat_albina, uzb_anora and xal_delghir. They
+have no accentor; put `+` before every stressed vowel. Packages with `ext_alph`
+also accept input in the extended Latin/script table for `aze`, `hye`, `kat`
+and `uzb`; the language is derived from the voice prefix (`aze_gamat` -> `aze`)
+and the conversion runs after lower-casing and before symbol filtering. The
+upstream tables contain unreachable multi-character keys, which the exporter
+drops. The WASM `prepare` gate still restricts accentor-bearing packages to the
+accentor language, so use the native API/CLI for these voices.
+
+```sh
+cargo run --release --bin silero -- \
+    --model models/silero-v5-cis-base-nostress --voice aze_gamat \
+    --out /tmp/aze.wav -- "S+alam, necəs+ən?"
+```
+
 #### Female voice (Piper)
 
 The female Ukrainian voice is Piper `uk_UA-tetiana-high`, run as an external
@@ -377,7 +397,9 @@ Run it once with `uv run scripts/export_silero.py`. An optional
 
 For Ukrainian, `scripts/export_silero_cis.py` reads `v5_cis_ext.pt`
 (SHA-256 `e8185323…06eed2`) and writes `models/silero-v5-cis-ext/` (~97 MB with
-the accentor).
+the accentor). Both CIS exporters write `alphabet` and the single-character-key
+`ext_alph` tables into `config.json`; the base exporter also writes the
+`golden/ext.json`/`golden/ext-0.safetensors` Azerbaijani golden.
 `scripts/export_accentor_uk.py --out models/silero-v5-cis-ext` adds the
 Ukrainian accentor; the exporter updates the model config, so the order of the
 two commands does not matter:
@@ -410,7 +432,7 @@ cargo test --release --test golden            # 34 sentences against the Python 
 cargo test --release --no-default-features --test golden   # same suite on the CPU
 cargo test --release --no-default-features --features accelerate --test golden
 cargo test --release --test golden_cis        # Ukrainian sentence against the Python reference
-cargo test --release --test golden_cis_nostress   # 2 CIS-base sentences with the Python accentor
+cargo test --release --test golden_cis_nostress   # 2 CIS-base sentences + ext_alph golden against Python
 cargo test --release --test golden_v4              # v4_ua text frontend, parts loader, dictionary and 2 sentences
 cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder, dictionary, CPU/Metal smoke
 cargo test --release --test mykyta_lengths         # short/long bounds and chunk-boundary determinism

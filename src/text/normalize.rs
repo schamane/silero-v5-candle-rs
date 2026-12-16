@@ -25,6 +25,15 @@ pub struct PreparedText {
 
 /// `prepare_text_input` für Klartext (kein Phonem-Modus).
 pub(crate) fn prepare_text_input(config: &Config, text: &str) -> PreparedText {
+    prepare_text_input_lang(config, text, None)
+}
+
+/// Wie [`prepare_text_input`], mit Sprachcode für die CIS-Umschreibung `ext_alph`.
+pub(crate) fn prepare_text_input_lang(
+    config: &Config,
+    text: &str,
+    lang: Option<&str>,
+) -> PreparedText {
     if config.architecture() == Architecture::V4Ua {
         return prepare_v4_text_input(config, text);
     }
@@ -32,28 +41,43 @@ pub(crate) fn prepare_text_input(config: &Config, text: &str) -> PreparedText {
         return prepare_mykyta_v2_text_input(config, text);
     }
     let allowed = config.allowed_chars();
-    // Kleinschreibung, Zeichenersetzung und Filter wirken jeweils auf ein Zeichen
-    // ohne Bezug zu den Nachbarn; ein Durchlauf liefert daher dieselbe Folge.
-    let mut filtered = String::with_capacity(text.len());
-    for ch in text.chars() {
-        // Python `str.lower`; für die gefilterten Zeichen genügt die
-        // zeichenweise Abbildung.
-        for lower in ch.to_lowercase() {
-            let lower = match lower {
-                // RU kennt `–`; CIS nur `—`. Beide Pakete haben keinen Platz für
-                // das jeweils andere Zeichen, also auf das vorhandene abbilden.
-                '\u{2014}' if allowed.contains(&'\u{2013}') => '\u{2013}', // — -> –
-                '\u{2013}' if allowed.contains(&'\u{2014}') => '\u{2014}', // – -> —
-                '\u{2011}' => '-',                                         // ‑ -> -
-                // Typografische Apostrophe; CIS hat `'` im Alphabet.
-                '\u{2018}' | '\u{2019}' | '\u{02BC}' if allowed.contains(&'\'') => '\'',
-                other => other,
-            };
-            if allowed.contains(&lower) {
-                filtered.push(lower);
+    // Kleinschreibung und Zeichenersetzung wirken zeichenweise. Bei Paketen mit
+    // `ext_alph` muss die Umschreibung sehen, ob ein Buchstabe außerhalb des
+    // Sprachalphabets liegt; deshalb erst normalisieren, dann umschreiben, dann filtern.
+    let map_lower = |lower: char| match lower {
+        // RU kennt `–`; CIS nur `—`. Beide Pakete haben keinen Platz für
+        // das jeweils andere Zeichen, also auf das vorhandene abbilden.
+        '\u{2014}' if allowed.contains(&'\u{2013}') => '\u{2013}', // — -> –
+        '\u{2013}' if allowed.contains(&'\u{2014}') => '\u{2014}', // – -> —
+        '\u{2011}' => '-',                                         // ‑ -> -
+        // Typografische Apostrophe; CIS hat `'` im Alphabet.
+        '\u{2018}' | '\u{2019}' | '\u{02BC}' if allowed.contains(&'\'') => '\'',
+        other => other,
+    };
+    let filtered: String = if config.has_ext_alph() {
+        let mut lowered = String::with_capacity(text.len());
+        for ch in text.chars() {
+            for lower in ch.to_lowercase() {
+                lowered.push(map_lower(lower));
             }
         }
-    }
+        let converted = config.convert_ext_alph(&lowered, lang);
+        converted
+            .chars()
+            .filter(|ch| allowed.contains(ch))
+            .collect()
+    } else {
+        let mut filtered = String::with_capacity(text.len());
+        for ch in text.chars() {
+            for lower in ch.to_lowercase() {
+                let lower = map_lower(lower);
+                if allowed.contains(&lower) {
+                    filtered.push(lower);
+                }
+            }
+        }
+        filtered
+    };
     let sentence = clean_star_text(&filtered);
     let clean: Vec<char> = sentence
         .iter()
@@ -743,6 +767,33 @@ mod tests {
         assert_eq!(as_string(&prepared.sentence), "пір'я! у кого — з вірності.");
         assert!(prepared.has_text);
         assert!(prepare_text_input(&config, "Їжак").has_text);
+    }
+
+    #[test]
+    fn cis_ext_alph_converts_languages_before_filtering() {
+        let Some(config) = cis_config() else { return };
+        if !config.has_ext_alph() {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "SKIP: CIS config has no ext_alph");
+            return;
+        }
+        let aze = prepare_text_input_lang(&config, "Salam, necəsən?", Some("aze"));
+        assert_eq!(as_string(&aze.sentence), "салам, неҹәсән?");
+        assert!(aze.has_text);
+        let kat = prepare_text_input_lang(&config, "გამარჯობა, როგორ ხარ?", Some("kat"));
+        assert_eq!(as_string(&kat.sentence), "гамарджоба, рогор хар?");
+        let hye = prepare_text_input_lang(&config, "Բարեւ, ինչպես ես։", Some("hye"));
+        assert_eq!(as_string(&hye.sentence), "бареву, инчпевс евс");
+        let uz = prepare_text_input_lang(&config, "Salom, qalaysiz?", Some("uzb"));
+        assert_eq!(as_string(&uz.sentence), "салом, қалайсиз?");
+        let ukr = prepare_text_input_lang(&config, "Salam", Some("ukr"));
+        assert!(!ukr.has_text);
+        let cyr = prepare_text_input_lang(&config, "салам", Some("aze"));
+        assert_eq!(as_string(&cyr.sentence), "салам");
+        assert_eq!(
+            as_string(&prepare_text_input(&config, "салам").sentence),
+            "салам"
+        );
     }
 
     #[test]

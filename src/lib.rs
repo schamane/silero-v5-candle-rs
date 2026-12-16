@@ -35,7 +35,7 @@ use text::accentor::{AccentOptions, Accentor};
 use text::homosolver::HomoSolver;
 #[cfg(not(feature = "test-util"))]
 use text::normalize::PreparedText;
-use text::normalize::{normalize_ukrainian_input, prepare_text_input};
+use text::normalize::{normalize_ukrainian_input, prepare_text_input, prepare_text_input_lang};
 use text::stress_dict::StressDictionary;
 use vocoder::convnext::Backbone;
 use vocoder::hifigan::HifiGan;
@@ -814,15 +814,16 @@ impl Silero {
     fn prepare_text(&self, text: &str, voice: Option<&str>) -> PreparedText {
         let normalized = self.normalized_input(text, voice);
         let text = normalized.as_ref();
+        let lang = voice.and_then(|voice| voice.split('_').next());
         if let Some(StressModel::Dictionary(dictionary)) = &self.stress {
             let source: Vec<char> = text.chars().collect();
             let accented: String = self
                 .dictionary_accent(dictionary, &source)
                 .into_iter()
                 .collect();
-            prepare_text_input(&self.config, &accented)
+            prepare_text_input_lang(&self.config, &accented, lang)
         } else {
-            prepare_text_input(&self.config, text)
+            prepare_text_input_lang(&self.config, text, lang)
         }
     }
 

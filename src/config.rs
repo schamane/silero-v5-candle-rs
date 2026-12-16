@@ -1,5 +1,6 @@
 //! Konfiguration aus `config.json` plus die daraus abgeleiteten Tabellen.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -91,6 +92,12 @@ pub(crate) struct Config {
     /// Ukrainischer Akzentor (`v5_cis_base_nostress`).
     #[serde(default)]
     accentor: Option<AccentorConfig>,
+    /// `v5_cis`: Alphabet der Sprachumschreibung (`alphabet`).
+    #[serde(default)]
+    alphabet: Option<String>,
+    /// `v5_cis`: Umschreibungstabelle pro Sprachcode (`ext_alph`), nur Einzelzeichen.
+    #[serde(default)]
+    ext_alph: HashMap<String, HashMap<String, String>>,
     /// Aus `bert`, `tokenizer` und `accentor` abgeleitet; [`Config::load`] verschiebt
     /// die drei Felder hierher.
     #[serde(skip)]
@@ -107,6 +114,12 @@ pub(crate) struct Config {
     /// `symbols[3:]` plus `^`, für `prepare_text_input`.
     #[serde(skip)]
     allowed: HashSet<char>,
+    /// Zeichen aus `alphabet`, für die `ext_alph`-Entscheidung.
+    #[serde(skip)]
+    alphabet_set: HashSet<char>,
+    /// Aufbereitete `ext_alph`-Tabellen: Sprache -> Quellzeichen -> Zielstring.
+    #[serde(skip)]
+    ext_alph_tables: HashMap<String, HashMap<char, String>>,
     /// Zeilen der Symbol-Embeddings (`max(symbol_to_id) + 1`).
     #[serde(skip)]
     symbol_count: usize,
@@ -207,6 +220,7 @@ impl Config {
         config.validate_architecture(path)?;
         config.validate_audio(path)?;
         config.build_source_tables(path, &char_ids)?;
+        config.build_ext_tables(path, &char_ids)?;
         config.char_ids = char_ids;
         // Die v5_cis-Symboltabelle beginnt mit `|!'`; ein blindes `skip(3)` würde
         // `!` und `'` verschlucken. `_`, `~` und `|` bleiben Steuerzeichen.
@@ -461,6 +475,73 @@ impl Config {
         Ok(())
     }
 
+    /// Baut die `ext_alph`-Tabellen für die mehrsprachigen CIS-Pakete.
+    ///
+    /// Die TorchScript-Pakete enthalten ein `alphabet` und eine Tabelle
+    /// `ext_alph[lang]: Zeichen -> Zeichenfolge`. Mehrzeichen-Schlüssel kommen im
+    /// Paket vor, werden dort aber nie getroffen (die Umschreibung läuft zeichenweise);
+    /// der Exporter entfernt sie deshalb, und die Prüfung akzeptiert nur Einzelzeichen.
+    fn build_ext_tables(&mut self, path: &Path, char_ids: &HashMap<char, u32>) -> Result<()> {
+        if self.architecture != Architecture::V5
+            && (self.alphabet.is_some() || !self.ext_alph.is_empty())
+        {
+            return Err(Error::model_msg(format!(
+                "{}: {} unterstützt kein alphabet/ext_alph",
+                path.display(),
+                self.architecture.name()
+            )));
+        }
+        if self.ext_alph.is_empty() {
+            return Ok(());
+        }
+        let alphabet = self.alphabet.as_deref().ok_or_else(|| {
+            Error::model_msg(format!("{}: ext_alph ohne alphabet", path.display()))
+        })?;
+        if alphabet.is_empty() {
+            return Err(Error::model_msg(format!(
+                "{}: alphabet ist leer",
+                path.display()
+            )));
+        }
+        self.alphabet_set = alphabet.chars().collect();
+        let mut tables = HashMap::with_capacity(self.ext_alph.len());
+        for (lang, mapping) in &self.ext_alph {
+            if lang.is_empty() {
+                return Err(Error::model_msg(format!(
+                    "{}: ext_alph enthält eine leere Sprache",
+                    path.display()
+                )));
+            }
+            let mut table = HashMap::with_capacity(mapping.len());
+            for (key, value) in mapping {
+                let source = single_char(key).ok_or_else(|| {
+                    Error::model_msg(format!(
+                        "{}: ext_alph-Schlüssel {key:?} ist kein Einzelzeichen",
+                        path.display()
+                    ))
+                })?;
+                if value.is_empty() {
+                    return Err(Error::model_msg(format!(
+                        "{}: ext_alph-Ziel für {key:?} ist leer",
+                        path.display()
+                    )));
+                }
+                for target in value.chars() {
+                    if !char_ids.contains_key(&target) {
+                        return Err(Error::model_msg(format!(
+                            "{}: ext_alph-Ziel {value:?} enthält unbekanntes Symbol {target:?}",
+                            path.display()
+                        )));
+                    }
+                }
+                table.insert(source, value.clone());
+            }
+            tables.insert(lang.clone(), table);
+        }
+        self.ext_alph_tables = tables;
+        Ok(())
+    }
+
     /// Prüft Abtastrate und Positions-Obergrenze gegen die feste Architektur.
     fn validate_audio(&self, path: &Path) -> Result<()> {
         if self.sample_rate != crate::SAMPLE_RATE {
@@ -591,6 +672,42 @@ impl Config {
     /// Bildet ein v4_ua-Quellzeichen auf sein ASCII-Symbol ab; ohne Eintrag bleibt es gleich.
     pub(crate) fn transliterate(&self, ch: char) -> char {
         self.source_map.get(&ch).copied().unwrap_or(ch)
+    }
+
+    /// `true`, wenn das Paket eine `ext_alph`-Umschreibung geladen hat.
+    pub(crate) fn has_ext_alph(&self) -> bool {
+        !self.ext_alph_tables.is_empty()
+    }
+
+    /// Wendet die `ext_alph`-Umschreibung für `lang` an.
+    ///
+    /// Wie im TorchScript-Paket wird nur umgeschrieben, wenn mindestens ein
+    /// Buchstabe außerhalb von `alphabet` liegt; Zeichen ohne Tabelleneintrag
+    /// bleiben unverändert. Die Eingabe ist bereits kleingeschrieben.
+    pub(crate) fn convert_ext_alph<'a>(&self, text: &'a str, lang: Option<&str>) -> Cow<'a, str> {
+        let Some(lang) = lang else {
+            return Cow::Borrowed(text);
+        };
+        let Some(table) = self.ext_alph_tables.get(lang) else {
+            return Cow::Borrowed(text);
+        };
+        if self.alphabet_set.is_empty() {
+            return Cow::Borrowed(text);
+        }
+        let outside = text
+            .chars()
+            .any(|ch| ch.is_alphabetic() && !self.alphabet_set.contains(&ch));
+        if !outside {
+            return Cow::Borrowed(text);
+        }
+        let mut out = String::with_capacity(text.len());
+        for ch in text.chars() {
+            match table.get(&ch) {
+                Some(mapped) => out.push_str(mapped),
+                None => out.push(ch),
+            }
+        }
+        Cow::Owned(out)
     }
 }
 
@@ -879,5 +996,94 @@ mod tests {
             .expect_err("leere Sprecherliste muss scheitern")
             .to_string();
         assert!(error.contains("keine Sprecher"), "Fehler: {error}");
+    }
+
+    fn ext_alph_json() -> serde_json::Value {
+        serde_json::json!({
+            "symbols": "|!+аб",
+            "symbol_to_id": {"|": 0, "!": 1, "+": 2, "а": 3, "б": 4},
+            "speakers": {"baya": 0},
+            "sample_rate": 48_000,
+            "n_fft": 16,
+            "hop_length": 4,
+            "win_length": 16,
+            "max_positions": 5000,
+            "alphabet": "аб+",
+            "ext_alph": {"aze": {"a": "а", "b": "б"}}
+        })
+    }
+
+    fn ext_alph_from_json(value: &serde_json::Value) -> Result<Config> {
+        Config::from_json(&value.to_string(), "config.json")
+    }
+
+    #[test]
+    fn ext_alph_converts_only_when_needed() {
+        let config = ext_alph_from_json(&ext_alph_json()).expect("ext_alph-Konfiguration lädt");
+        assert!(config.has_ext_alph());
+        assert_eq!(
+            config.convert_ext_alph("ab", Some("aze")).as_ref(),
+            "аб",
+            "lateinische Buchstaben werden umgeschrieben"
+        );
+        assert_eq!(
+            config.convert_ext_alph("аб", Some("aze")).as_ref(),
+            "аб",
+            "Buchstaben im Alphabet bleiben unverändert"
+        );
+        assert_eq!(
+            config.convert_ext_alph("ab", Some("ukr")).as_ref(),
+            "ab",
+            "andere Sprachen bleiben unverändert"
+        );
+        assert_eq!(
+            config.convert_ext_alph("ab", None).as_ref(),
+            "ab",
+            "ohne Sprachcode bleibt der Text unverändert"
+        );
+    }
+
+    #[test]
+    fn ext_alph_rejects_missing_alphabet() {
+        let mut value = ext_alph_json();
+        value
+            .as_object_mut()
+            .expect("ext_alph_json liefert ein Objekt")
+            .remove("alphabet");
+        let error = ext_alph_from_json(&value)
+            .expect_err("ext_alph ohne alphabet muss scheitern")
+            .to_string();
+        assert!(error.contains("ext_alph ohne alphabet"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn ext_alph_rejects_multi_char_key() {
+        let mut value = ext_alph_json();
+        value["ext_alph"]["aze"] = serde_json::json!({"ab": "аб"});
+        let error = ext_alph_from_json(&value)
+            .expect_err("mehrzeichiger ext_alph-Schlüssel muss scheitern")
+            .to_string();
+        assert!(error.contains("kein Einzelzeichen"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn ext_alph_rejects_unknown_target() {
+        let mut value = ext_alph_json();
+        value["ext_alph"]["aze"] = serde_json::json!({"a": "в"});
+        let error = ext_alph_from_json(&value)
+            .expect_err("unbekanntes ext_alph-Ziel muss scheitern")
+            .to_string();
+        assert!(error.contains("unbekanntes Symbol"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn v4_ua_rejects_ext_alph() {
+        let mut value = v4_json();
+        value["alphabet"] = serde_json::json!("аб");
+        value["ext_alph"] = serde_json::json!({"aze": {"a": "а"}});
+        let error = v4_from_json(&value)
+            .expect_err("v4_ua mit ext_alph muss scheitern")
+            .to_string();
+        assert!(error.contains("alphabet/ext_alph"), "Fehler: {error}");
     }
 }

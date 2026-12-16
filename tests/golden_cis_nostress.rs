@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use candle_core::{Device, Tensor};
-use silero_v5_candle::Silero;
+use silero_v5_candle::{Silero, Stages};
 
 fn model_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v5-cis-base-nostress")
@@ -205,97 +205,150 @@ fn check(model: &Silero) {
         }
 
         let expected = golden(&dir.join(format!("golden/uk-{id}.safetensors")));
-        let sequence = integers(&expected["sequence"]);
-        assert_eq!(stages.ids, sequence, "Satz {id}: sequence");
-        let dur = integers(&expected["dur"]);
-        assert_eq!(stages.output.dur, dur, "Satz {id}: dur");
+        compare_stages(&format!("Satz {id}"), &stages, &expected);
+    }
+}
 
-        compare(
-            &format!("Satz {id} dur_raw"),
-            &stages.output.dur_raw,
-            &expected["dur_raw"],
-            1e-4,
-        );
-        compare(
-            &format!("Satz {id} pitch_raw"),
-            &stages.output.pitch_raw,
-            &expected["pitch_raw"],
-            1e-4,
-        );
-        compare(
-            &format!("Satz {id} pitch"),
-            &stages.output.pitch,
-            &expected["pitch"],
-            1e-5,
-        );
-        compare(
-            &format!("Satz {id} encoder"),
-            &stages.output.encoder,
-            &expected["encoder"],
-            1e-4,
-        );
-        compare(
-            &format!("Satz {id} cond"),
-            &stages.output.cond,
-            &expected["cond"],
-            1e-4,
-        );
-        compare(
-            &format!("Satz {id} expanded"),
-            &stages.output.expanded,
-            &expected["expanded"],
-            1e-4,
-        );
-        compare(
-            &format!("Satz {id} decoder"),
-            &stages.output.decoder,
-            &expected["decoder"],
-            1e-3,
-        );
-        compare(
-            &format!("Satz {id} mel"),
-            &stages.output.mel,
-            &expected["mel"],
-            1e-3,
-        );
-        compare_scaled(
-            &format!("Satz {id} backbone"),
-            &stages.features,
-            &expected["backbone"],
-            1e-3,
-        );
-        compare_scaled(
-            &format!("Satz {id} mag"),
-            &stages.mag,
-            &expected["mag"],
-            5e-3,
-        );
-        // Die Phase streut bei kleinen Magnituden deutlich; das Audio bleibt
-        // trotzdem bei 7e-4. Der ISTFT gewichtet mit `mag`.
-        compare(
-            &format!("Satz {id} cos"),
-            &stages.cos,
-            &expected["cos"],
-            2.5e-2,
-        );
-        compare(
-            &format!("Satz {id} sin"),
-            &stages.sin,
-            &expected["sin"],
-            2.5e-2,
-        );
+fn compare_stages(label: &str, stages: &Stages, expected: &HashMap<String, Tensor>) {
+    let sequence = integers(&expected["sequence"]);
+    assert_eq!(stages.ids, sequence, "{label}: sequence");
+    let dur = integers(&expected["dur"]);
+    assert_eq!(stages.output.dur, dur, "{label}: dur");
 
-        let wanted_audio = values(&expected["audio"]);
-        assert_eq!(stages.audio.len(), wanted_audio.len(), "audio: Länge");
-        let mut max = 0.0f32;
-        for (index, (actual, wanted)) in stages.audio.iter().zip(&wanted_audio).enumerate() {
-            let diff = (actual - wanted).abs();
-            max = max.max(diff);
-            assert!(
-                diff <= 5e-3,
-                "audio: Abweichung {diff} bei {index} ({actual} statt {wanted})"
+    compare(
+        &format!("{label} dur_raw"),
+        &stages.output.dur_raw,
+        &expected["dur_raw"],
+        1e-4,
+    );
+    compare(
+        &format!("{label} pitch_raw"),
+        &stages.output.pitch_raw,
+        &expected["pitch_raw"],
+        1e-4,
+    );
+    compare(
+        &format!("{label} pitch"),
+        &stages.output.pitch,
+        &expected["pitch"],
+        1e-5,
+    );
+    compare(
+        &format!("{label} encoder"),
+        &stages.output.encoder,
+        &expected["encoder"],
+        1e-4,
+    );
+    compare(
+        &format!("{label} cond"),
+        &stages.output.cond,
+        &expected["cond"],
+        1e-4,
+    );
+    compare(
+        &format!("{label} expanded"),
+        &stages.output.expanded,
+        &expected["expanded"],
+        1e-4,
+    );
+    compare(
+        &format!("{label} decoder"),
+        &stages.output.decoder,
+        &expected["decoder"],
+        1e-3,
+    );
+    compare(
+        &format!("{label} mel"),
+        &stages.output.mel,
+        &expected["mel"],
+        1e-3,
+    );
+    compare_scaled(
+        &format!("{label} backbone"),
+        &stages.features,
+        &expected["backbone"],
+        1e-3,
+    );
+    compare_scaled(&format!("{label} mag"), &stages.mag, &expected["mag"], 5e-3);
+    // Die Phase streut bei kleinen Magnituden deutlich; das Audio bleibt
+    // trotzdem bei 7e-4. Der ISTFT gewichtet mit `mag`.
+    compare(
+        &format!("{label} cos"),
+        &stages.cos,
+        &expected["cos"],
+        2.5e-2,
+    );
+    compare(
+        &format!("{label} sin"),
+        &stages.sin,
+        &expected["sin"],
+        2.5e-2,
+    );
+
+    let wanted_audio = values(&expected["audio"]);
+    assert_eq!(stages.audio.len(), wanted_audio.len(), "audio: Länge");
+    let mut max = 0.0f32;
+    for (index, (actual, wanted)) in stages.audio.iter().zip(&wanted_audio).enumerate() {
+        let diff = (actual - wanted).abs();
+        max = max.max(diff);
+        assert!(
+            diff <= 5e-3,
+            "audio: Abweichung {diff} bei {index} ({actual} statt {wanted})"
+        );
+    }
+    eprintln!("{label}: audio max {max:.3e}");
+}
+
+#[test]
+fn ext_alph_golden_matches_python() {
+    if cfg!(debug_assertions) {
+        if require_golden() {
+            panic!("SILERO_REQUIRE_GOLDEN gesetzt, aber Golden-Tests brauchen --release");
+        }
+        skip("Golden-Tests brauchen --release");
+        return;
+    }
+    let dir = model_dir();
+    let meta_path = dir.join("golden/ext.json");
+    let golden_path = dir.join("golden/ext-0.safetensors");
+    if !meta_path.is_file() || !golden_path.is_file() {
+        if require_golden() {
+            panic!(
+                "SILERO_REQUIRE_GOLDEN gesetzt, aber {} oder {} fehlt",
+                meta_path.display(),
+                golden_path.display()
             );
         }
-        eprintln!("Satz {id}: audio max {max:.3e}");
+        skip(&format!(
+            "{} oder {} fehlt; ext_alph-Golden übersprungen",
+            meta_path.display(),
+            golden_path.display()
+        ));
+        return;
+    }
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&meta_path).expect("ext.json ist lesbar"))
+            .expect("ext.json ist gültiges JSON");
+    let text = meta["text"].as_str().expect("ext.json text");
+    let prepared = meta["prepared"].as_str().expect("ext.json prepared");
+    let voice = meta["voice"].as_str().expect("ext.json voice");
+    let expected = golden(&golden_path);
+    for device in devices() {
+        eprintln!(
+            "ext_alph_golden_matches_python: Gerät {}",
+            device_name(&device)
+        );
+        let Some(model) = load_model(&device) else {
+            return;
+        };
+        assert!(model.has_voice(voice));
+        assert!(!model.has_accentor_for(voice));
+        let stages = model.debug_stages(text, voice).expect("ext_alph-Pipeline");
+        assert_eq!(
+            stages.prepared.sentence.iter().collect::<String>(),
+            prepared,
+            "ext_alph: prepared"
+        );
+        compare_stages("ext_alph", &stages, &expected);
     }
 }
