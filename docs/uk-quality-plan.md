@@ -94,17 +94,17 @@ start with P2/P3 before the voice passes the "носити" test.
 automatic vs explicit stress, and a no-accentor variant. Acceptance: the user
 can hear which pair differs and can name the dominant problem.
 
-### P1 — Voice guard and input validation
+### P1 — Voice guard and input validation (partially done)
 
-- Reject non-`ukr_*` voices in the Ukrainian WASM path, or expose
-  `has_accentor_for`/`voices()` so the player can filter. Today
-  `wasm/src/lib.rs` only checks `has_voice`, so `ru_igor` silently skips the
-  accentor.
-- Log the exact voice string in the player and show the prepared text in debug.
-- Warn about Russian-only letters (`ы`, `э`, `ъ`, `ё`), Latin `i`, digits and
-  combining acute U+0301. Decide between rejecting and normalising; mapping
+- Done: `wasm/src/lib.rs` `prepare` rejects any voice for which a loaded
+  language-gated accentor does not apply; `hasAccentorFor`/`voices` expose the
+  query for player filtering.
+- Open: log the exact voice string in the player and show the prepared text in
+  debug.
+- Open: warn about Russian-only letters (`ы`, `э`, `ъ`, `ё`), Latin `i`, digits
+  and combining acute U+0301. Decide between rejecting and normalising; mapping
   Latin `i` → `і` and U+0301 → `+` is the friendly option.
-- Decide the default voice after P0: base or ext.
+- Open: decide the default voice for the player after P0: base or ext.
 
 Acceptance: no `ru_*` voice in the Ukrainian player; a wrong voice fails loudly;
 input warnings are visible; listening confirms the chosen default.
@@ -112,66 +112,67 @@ input warnings are visible; listening confirms the chosen default.
 Effort: 0.5–1 day. Files: `wasm/src/lib.rs`, `src/config.rs`, `src/lib.rs`,
 README/SPEC.
 
-### P2 — Ukrainian stress dictionary
+### P2 — Ukrainian stress dictionary (done)
 
 - Data: `eugenysilin/russian-ukrainian-stress-data`,
   `data/uk-stress-dict.gz`, 542,259 entries, 12.1 MB raw / 1.9 MB gz,
   CC BY-SA 4.0. Generate `stress_dict.tsv`, do not commit it.
-- The exporter `scripts/export_stress_dict.py` currently validates only Russian
-  vowels and fails on `є`; add a language-specific vowel set
-  (`аеєиіїоуюя`).
-- `src/text/stress_dict.rs` uses the Russian `is_vowel`; generalise the
-  predicate so Ukrainian `і/ї/є` positions are accepted.
-- `UkrainianAccentor` gets an optional dictionary, consulted after an explicit
-  `+` and before the n-gram heads. Missing file means current behaviour.
-- Keep `load_reference` dictionary-free so the Python goldens stay unchanged.
-- WASM: pass the dictionary bytes into `Silero::load_uk_from_parts` /
-  `Silero::load_v4_ua_from_parts` and `UkSilero::new` / `UkSilero.loadV4`;
-  implemented as `loadUkWithDictionary`, `loadV4WithDictionary` and
-  `loadV2WithDictionary`; measure load time and bundle size. If 12 MB is too
-  much, pre-stress in the worker and pass `+` marks, but then the accentor must
-  not re-stress clitics.
+- Done: `scripts/export_stress_dict.py --lang uk` validates the Ukrainian vowel
+  set (`аеєиіїоуюя`); `src/text/stress_dict.rs` parses with the matching
+  by-language vowel predicate (`load`, `load_uk`, `from_uk_tsv`).
+- Done: `UkrainianAccentor` holds an optional dictionary consulted after an
+  explicit `+` and before the n-gram heads; `Silero::load` auto-loads
+  `stress_dict.tsv`, `with_ukrainian_dictionary` attaches one, and
+  `load_reference*` stays dictionary-free for the Python goldens.
+- Done: WASM loaders `loadUkWithDictionary`, `loadV4WithDictionary` and
+  `loadV2WithDictionary` exist.
+- Open: decide whether the 12 MB raw UK dictionary is acceptable for WASM
+  bundles and measure load time/bundle size. If not, pre-stress in the worker
+  and pass `+` marks without re-stressing clitics.
 
-Acceptance: hard suite at least 55/60 with the dictionary, 45/60 without; no
-regression on the normal corpus; explicit `+` still wins; `make check` green.
-Expected: 10 of 15 current failures fixed; `замок`, `мука`, `слова`, `книжки`,
-`автобус` remain for P4.
+Acceptance (met): hard suite 60/60 with the dictionary (v5 without: 45/60;
+mykyta_v2 without: 46/60); no regression on the normal corpus; explicit `+`
+still wins; `make check` green. The P4 homographs and the apostrophe/`автобус`
+cases are fixed and pinned by `tests/stress_hard.rs`.
 
 Effort: 1–2 days native, +0.5–1 day WASM.
 
-### P3 — Clitics and single-vowel policy
+### P3 — Clitics and single-vowel policy (implemented; default decision open)
 
-- Add a Ukrainian stop-word/clitic list (`я`, `у`, `і`, `а`, `з`, `за`, `до`,
-  `на`, `ми`, …). The UK accentor has no stop words today; the RU accentor has
-  at least `то`.
-- Test `stress_single_vowel = false` and a skip list against the model. The
-  no-accentor WAVs answer whether the model needs `+` on monosyllables.
+- Done: `src/text/accentor_uk.rs` has a Ukrainian clitic/function-word list;
+  `StressOptions::skip_clitics` (default `false`) and `stress_single_vowel`
+  are available through `Silero::with_stress_options`. Explicit `+` still wins
+  and tests cover both values.
+- Done: `stress_single_vowel = false` and the skip list are testable; the
+  Python goldens remain unchanged while `skip_clitics` stays `false`.
+- Open: choose the player/CLI default from listening; currently the default
+  stays `false`.
 - Do not simply strip all `+` marks: the CIS model was trained with stress
   marks; use listening and the hard suite.
 
-Acceptance: no `+` on function words in the prepared text; listening is more
-natural; hard suite does not drop below 55/60.
+Acceptance: no `+` on function words when the option is enabled; listening is
+more natural; hard suite does not drop below 55/60.
 
 Effort: 0.5–1 day. Files: `src/text/accentor_uk.rs`, tests.
 
-### P4 — Homographs and context
+### P4 — Homographs and context (done)
 
-- The dictionary stores one reading per spelling. `замок` (castle/lock),
-  `мука` (torment/flour), `слова`/`села`, `книжки` need context.
-- Start with a small rule table for the cases in
-  `tests/data/stress_hard60_uk.json` (preposition/case, copula, plural).
-- Port the BERT homograph solver only if the rule table is insufficient; it is
-  large for WASM and the UK path currently has no BERT.
+- Done: `src/text/homographs_uk.rs` has four cue-word rules for the hard-suite
+  homographs (`замок`, `мука`, `слова`, `книжки`); explicit `+` wins and
+  `mykyta_v2` reaches 60/60 with the dictionary.
+- BERT homograph solving was not ported; the rule table is sufficient for the
+  current suite and keeps WASM small.
 
-Acceptance: 60/60 on the Russian hard suite; no false positives on the normal
-corpus; rules covered by tests.
+Acceptance: 60/60 on the Ukrainian hard suite with dictionary; no false
+positives on the normal corpus; rules covered by tests.
 
 Effort: 1–2 days.
 
 ### P5 — Voice and model (priority; decision 2026-12-09)
 
 `v4_ua` and `mykyta_v2` are the best-sounding variants; the auto variants are
-not acceptable, explicit `+` marks are. `v4_ua` is the port target:
+not acceptable, explicit `+` marks are. `v4_ua` was the initial port target;
+E5 selected `mykyta_v2` as the quality target:
 
 | | `v4_ua` | `mykyta_v2` |
 |---|---:|---:|
@@ -227,8 +228,10 @@ transliteration; explicit `+` marks win. The unit test
 `v4_ua_acoustic_matches_python` checks the acoustic path and vocoder;
 `tests/golden_v4.rs` checks the complete text-to-audio path, the parts loader and
 the dictionary against the Python goldens (`prepared` exact, audio within 1e-2).
-Licence/attribution is recorded in `NOTICE`, `legal/` and README. Remaining: WASM
-dictionary loading and the hard-suite score with the v4 dictionary.
+Licence/attribution is recorded in `NOTICE`, `legal/` and README. WASM
+dictionary loading is available as `loadV4WithDictionary`; `tests/golden_v4.rs`
+covers the v4 dictionary path, while `tests/stress_hard.rs` pins the v5 and
+mykyta_v2 hard suites.
 
 Status 2026-12-16: `mykyta_v2` (Tacotron2/LSTM + 48-kHz-HiFi-GAN/PQMF) is ported
 end-to-end. `models/mykyta-v2/` contains the 48-kHz export (130 MiB), config and
@@ -255,10 +258,11 @@ Effort: roughly 3–5 days for config/acoustic/exporter; +1–2 days for the v4
 vocoder and WASM. `mykyta_v2` is ported; WASM loaders exist, but at 130 MiB and
 with a different Tacotron2 architecture the native CPU remains the default path.
 
-Quick fallback: switch the player to the best `v5_cis_ext` voice. It is a
-0.5–1 day change, but the same v5 acoustic model still has some akanye.
+Historical fallback: switching to the best `v5_cis_ext` voice would have been a
+0.5–1 day change, but E4 rejected ext on quality and the same v5 acoustic model
+still has some akanye.
 
-### P6 — Verification and release
+### P6 — Verification and release (done 2026-12-16)
 
 - Pin the hard-suite scores: 46/60 without dictionary, 60/60 with dictionary
   (mykyta_v2 and v5 attached dictionary; `tests/stress_hard.rs`).
@@ -269,13 +273,13 @@ Quick fallback: switch the player to the best `v5_cis_ext` voice. It is a
 ## Decision gates
 
 1. **Dedicated model**: `mykyta_v2` is the quality target (E5–E7); `v4_ua`
-   remains the akanye reference and fallback. Both need explicit `+` marks.
-2. **Ext voices**: Which `ukr_*` ext voice sounds least Russian on
-   `listening/uk/vowels/`? If one is acceptable, switching to ext is the
-   quickest fix, but it does not remove the v5 akanye. Female: `ukr_lada`
-   (2026-12-10); male not yet decided.
-3. **Stress dictionary**: Required for `v4_ua`; the package has no effective
-   auto-stress. Implement P2/P3 after the voice port, not before.
+   remains the akanye reference and fallback. Both support explicit `+` marks
+   and the optional UK dictionary.
+2. **Ext voices**: Decided in E4/E8: ext voices were rejected as a quality
+   path; Piper `uk_UA-tetiana-high` is the female production voice and
+   `mykyta_v2` the male voice.
+3. **Stress dictionary**: Implemented in P2/P3; required for `v4_ua` and
+   optional for the v5/mykyta_v2 paths.
 4. **Dictionary in WASM**: Is 12 MB raw acceptable? If not, pre-stress and add
    a no-restress mode.
 

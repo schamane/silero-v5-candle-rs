@@ -319,8 +319,9 @@ am schlechtesten. Damit ist die weibliche Lücke geschlossen: **Piper
 `uk_UA-tetiana-high` für weibliche Produktion, `mykyta_v2` für männliche.**
 
 **Empfehlung:** Piper als weibliche Stimme einsetzen (ONNX/Piper-Runtime,
-nicht der Rust-Candle-Port). Ein Piper-Backend im Player/CLI ist der nächste
-Schritt; ein reiner Rust-Port von VITS wäre ein eigenes Projekt.
+nicht der Rust-Candle-Port). Das Piper-Backend ist als `silero --engine piper`
+und `scripts/piper_uk.sh` umgesetzt; ein reiner Rust-Port von VITS wäre ein
+eigenes Projekt.
 
 ## Reproduktion
 
@@ -359,6 +360,9 @@ E1–E8 sind abgeschlossen. Akanye: v4_ua + nur betonte Marken, keine
 zusätzlichen Marken, keine Positionskorrektur. Qualität: mykyta_v2 ist
 portiert (Tacotron2/LSTM + HiFi-GAN/PQMF, deterministischer Prenet-Dropout
 Seed 176, Golden 0,005146); für weibliche Produktion ist **Piper
-`uk_UA-tetiana-high`** die bevorzugte Stimme. Offen: Piper-Backend im Player,
-Metal/WASM, Lizenz/Attribution und die Textlängen-Heuristik; Details in
+`uk_UA-tetiana-high`** die bevorzugte Stimme. Metal/WASM, Lizenz/Attribution,
+Textlängen-Tests und das Piper-CLI-Backend sind umgesetzt. Offen bleiben die
+Entscheidung zur Klitika-Politik (`skip_clitics`) im Player/CLI, die
+P1-Eingabe-Normalisierung/Warnungen und die Abwägung, ob das 12-MB-Wörterbuch
+in WASM tragbar ist; Details in [uk-quality-plan.md](uk-quality-plan.md) und
 [mykyta-v2-port.md](mykyta-v2-port.md).

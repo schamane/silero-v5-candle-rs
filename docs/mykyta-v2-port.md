@@ -178,7 +178,7 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
 
 ## Nächster Schritt
 
-1. Regressionslauf `make check` inkl. v5/v4/mykyta-Goldens.
+1. Regressionslauf `make check` inkl. v5/v4/mykyta-Goldens (erledigt 2026-12-16).
 2. Der Kontext-Homograph-Layer bleibt modellseitig offen; das Wörterbuch
    erreicht 60/60 (inklusive akzeptierter Wiktionary-Variante) und ist der
    aktuelle Rust-Stand.
