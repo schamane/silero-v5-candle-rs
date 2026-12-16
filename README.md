@@ -592,6 +592,12 @@ of Ukrainian input warnings (empty for Russian or unknown voices); `prepare`
 rejects an unknown voice and a known voice for which a loaded language-gated
 accentor does not apply. The constructor rejects v4/mykyta packages.
 
+The optional Ukrainian `stress_dict.tsv` is 12.1 MB raw (542,260 entries,
+1.94 MB gzip / 1.54 MB zstd) and adds about 43 ms to a native model load. It is
+an optional asset for the dictionary loaders, not part of the WASM module
+itself: fetch and decompress it lazily, then pass the UTF-8 text to
+`loadUkWithDictionary`, `loadV4WithDictionary` or `loadV2WithDictionary`.
+
 ```sh
 cargo build --manifest-path wasm/Cargo.toml \
     --target wasm32-unknown-unknown --release

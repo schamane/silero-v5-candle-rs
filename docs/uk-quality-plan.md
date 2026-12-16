@@ -135,9 +135,15 @@ README/SPEC.
   `load_reference*` stays dictionary-free for the Python goldens.
 - Done: WASM loaders `loadUkWithDictionary`, `loadV4WithDictionary` and
   `loadV2WithDictionary` exist.
-- Open: decide whether the 12 MB raw UK dictionary is acceptable for WASM
-  bundles and measure load time/bundle size. If not, pre-stress in the worker
-  and pass `+` marks without re-stressing clitics.
+- Done (2026-12-17): measured the UK dictionary and WASM payload:
+  `stress_dict.tsv` is 12,117,123 bytes (542,260 entries), 1,936,694 bytes gzip
+  and 1,540,130 bytes zstd; the release WASM module is 3,973,671 bytes raw
+  (708,936 bytes gzip). Parsing the dictionary adds about 43 ms to native model
+  load (median 52.6 ms with versus 9.4 ms without, 11 runs, CPU,
+  `models/mykyta-v2`). Decision: acceptable as an optional lazy-loaded asset;
+  no pre-stress/no-restress mode is needed. If bundle space becomes a
+  constraint, serve the zstd or gzip asset and decompress it before
+  `loadUkWithDictionary`/`loadV4WithDictionary`/`loadV2WithDictionary`.
 
 Acceptance (met): hard suite 60/60 with the dictionary (v5 without: 45/60;
 mykyta_v2 without: 46/60); no regression on the normal corpus; explicit `+`
@@ -326,8 +332,9 @@ before it can be used as a source rather than an offline audit reference.
    `mykyta_v2` the male voice.
 3. **Stress dictionary**: Implemented in P2/P3; required for `v4_ua` and
    optional for the v5/mykyta_v2 paths.
-4. **Dictionary in WASM**: Is 12 MB raw acceptable? If not, pre-stress and add
-   a no-restress mode.
+4. **Dictionary in WASM**: Accepted as an optional fetched asset (2026-12-17):
+   12.1 MB raw / 542,260 entries, 1.94 MB gzip or 1.54 MB zstd, about 43 ms
+   native parse overhead; no pre-stress/no-restress mode.
 
 ## Risks
 
