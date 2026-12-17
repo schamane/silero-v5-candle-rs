@@ -3,6 +3,7 @@ pub(crate) mod accentor_uk;
 pub(crate) mod bert_tokenizer;
 mod homographs_uk;
 pub(crate) mod homosolver;
+pub(crate) mod markup;
 mod ngram;
 pub(crate) mod normalize;
 pub(crate) mod stress_dict;

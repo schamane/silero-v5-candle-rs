@@ -14,11 +14,14 @@ the output directory is gitignored (CC BY-NC-SA 4.0, derived weights).
 The v5_6 package differs from v5_ru: the vocoder (with its ISTFT window) lives
 inside the acoustic model, the duration and pitch predictors carry type, focus
 and emphasis embeddings, and the forward pass is conditioned on per-sentence
-utterance types. `golden/*.safetensors` therefore also store `type_ids`.
+utterance types. `golden/*.safetensors` therefore also store `type_ids`; the
+separate `golden/focus.jsonl` and `golden/focus-*.safetensors` cover
+`*word*` focus, `**word**` emphasis and the multi-sentence focus windows.
 """
 
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -35,6 +38,17 @@ EXPECTED_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50
 FULL_GOLDEN = 6
 # Voices beyond baya are exported for the first N sentences (mel/audio only).
 MULTI_VOICE_GOLDEN = 5
+FOCUS_CASES = [
+    "*привет* мир",
+    "**привет** мир",
+    "Привет, *как* дела?",
+    "*привет* мир. Как *дела*?",
+    "**привет** мир. Как дела?",
+    "**как** дела?",
+    "*привет,* мир",
+    "*как-то* дела?",
+    "Привет. **как** дела?",
+]
 
 
 def sha256(path: Path) -> str:
@@ -226,6 +240,218 @@ def run_pipeline(part, tsm, sentence: str, voice: str, classify_text, classify_s
         "cos": cos,
         "sin": sin,
         "audio": audio,
+    }
+
+
+def parse_markup(text: str):
+    """Split v5_6 focus (`*word*`) and emphasis (`**word**`) markup."""
+    emph_idx = set()
+    if "**" in text:
+        matches = re.findall(r"\*\*([^*\s]+)\*\*", text)
+        if text.count("**") != 2 * len(matches):
+            raise ValueError("invalid emphasis markup")
+        if matches:
+            star_re = re.compile(r"(\*{1,2})([^*\s]+)\1")
+            emph_idx = {
+                i
+                for i, match in enumerate(star_re.finditer(text))
+                if len(match.group(1)) == 2
+            }
+            text = re.sub(r"\*\*([^*\s]+)\*\*", r"*\1*", text)
+    has_focus = "*" in text
+    original = text if has_focus else None
+    clear = text.replace("*", "") if has_focus else text
+    return clear, original, has_focus, emph_idx
+
+
+def run_markup_pipeline(part, tsm, raw: str, voice: str, classify_text, classify_sentence):
+    """Manual forward for plain text with focus/emphasis markup."""
+    clear_text, original, has_focus, emph_idx = parse_markup(raw)
+    prepared, _, has_text = part.prepare_text_input(clear_text, None)
+    if not has_text:
+        raise SystemExit(f"markup golden has no text: {raw!r}")
+    speaker_id = part.speaker_to_ids[0][voice]
+    speaker_ids = torch.tensor([speaker_id])
+    sequence, symb_durs, durs_rate, pitch_coefs = part.merge_batch_model([prepared], [None], [1.0], [1.0])
+    seq_len = sequence.shape[1]
+    mask = torch.zeros(1, seq_len, dtype=torch.bool)
+    focus_mask = torch.zeros(1, seq_len, dtype=torch.long)
+    if has_focus:
+        accented_text = part.accentor(
+            original.replace("*", ""),
+            put_stress=True,
+            put_stress_homo=True,
+            put_yo=True,
+            put_yo_homo=True,
+            stress_single_vowel=True,
+        )
+        focus_words = [
+            word.replace("*", "").replace("+", "").lower()
+            for word in original.split()
+            if "*" in word
+        ]
+        accented_with_focus = []
+        for word in accented_text.split():
+            clean_word = word.replace("+", "").lower()
+            if clean_word in focus_words:
+                accented_with_focus.append("*" + word + "*")
+                focus_words.remove(clean_word)
+            else:
+                accented_with_focus.append(word)
+        accented_focus_text = " ".join(accented_with_focus)
+        _, focus_mask = part.parse_focus_from_text(accented_focus_text, seq_len, intensity=3)
+    fm = focus_mask[0]
+    fm_list = fm.tolist()
+    spans, sent_texts = part.token_sent_spans(sequence[0])
+    types_list = classify_text(clear_text).split("|")
+    if len(types_list) != len(spans):
+        types_list = [classify_sentence(t.replace("+", "")) for t in sent_texts]
+    emph_spans = part.emph_spans_from_focus(spans, fm_list, emph_idx)
+    type_ids = part.build_type_ids_tokens(sequence[0], types_list, emph_spans)
+    base_type_ids = part.build_type_ids_tokens(sequence[0], types_list, set())
+    pitch_type_num = tsm.pitch_predictor.pitch_pred.type_embedding.weight.shape[0]
+    emph_pitch = part.emph_pitch and pitch_type_num >= 12
+    emph = bool(type_ids[0][0] >= 6)
+    sos_cap = 20 if emph else 5
+    gt_pitch = None
+    gt_durs = None
+    dur_raw_tensor = None
+    if has_focus and len(spans) > 1:
+        full_pitch = tsm.pitch_predictor(
+            sequence, speaker_ids, mask, type_ids=base_type_ids, focus_mask=torch.zeros_like(focus_mask)
+        )
+        full_durs = tsm.dur_predictor(
+            sequence, speaker_ids, mask, type_ids=base_type_ids, focus_mask=torch.zeros_like(focus_mask)
+        )
+        full_durs = torch.exp(full_durs) - 1
+        zero1 = torch.zeros_like(fm[:1])
+        for k, (a, b) in enumerate(spans):
+            if not any(fm_list[a:b]):
+                continue
+            tid = types_list[k] if types_list[k] in ("st", "wh_q", "general_q", "alternative_q", "tag_q", "exclam") else "st"
+            tid = {"st": 0, "wh_q": 1, "general_q": 2, "alternative_q": 3, "tag_q": 4, "exclam": 5}[tid]
+            tid_pitch = tid
+            if k in emph_spans:
+                tid += 6
+                if emph_pitch:
+                    tid_pitch = tid
+            short_seq = torch.cat([sequence[0, :1], sequence[0, a:b], sequence[0, -1:]]).unsqueeze(0)
+            short_focus = torch.cat([fm[a : a + 1], fm[a:b], zero1]).unsqueeze(0)
+            short_type = torch.full_like(short_seq, tid_pitch)
+            short_mask = torch.zeros_like(short_seq, dtype=torch.bool)
+            short_pitch = tsm.pitch_predictor(
+                short_seq, speaker_ids, short_mask, type_ids=short_type, focus_mask=short_focus
+            )
+            full_pitch[0, :, a:b] = short_pitch[0, :, 1:-1]
+            lo = spans[k - 1][0] if k > 0 else a
+            hi = spans[k + 1][1] if k + 1 < len(spans) else b
+            end_k = spans[k + 1][0] if k + 1 < len(spans) else b
+            focus_k = torch.zeros_like(fm)
+            focus_k[a:b] = fm[a:b]
+            type_k = base_type_ids[0].clone()
+            type_k[a:end_k] = tid
+            win_seq = torch.cat([sequence[0, :1], sequence[0, lo:hi], sequence[0, -1:]]).unsqueeze(0)
+            win_focus = torch.cat([focus_k[lo : lo + 1], focus_k[lo:hi], zero1]).unsqueeze(0)
+            win_type = torch.cat(
+                [type_k[lo : lo + 1], type_k[lo:hi], type_k[hi - 1 : hi]]
+            ).unsqueeze(0)
+            win_mask = torch.zeros_like(win_seq, dtype=torch.bool)
+            win_durs = tsm.dur_predictor(
+                win_seq, speaker_ids, win_mask, type_ids=win_type, focus_mask=win_focus
+            )
+            win_durs = torch.exp(win_durs) - 1
+            a0 = a + 1 if k in emph_spans else a
+            s = a0 - lo + 1
+            full_durs[0, a0:b] = win_durs[0, s : s + b - a0]
+        gt_pitch = full_pitch
+        gt_durs = full_durs
+    elif emph_idx and not emph_pitch:
+        gt_pitch = tsm.pitch_predictor(
+            sequence, speaker_ids, mask, type_ids=base_type_ids, focus_mask=focus_mask
+        )
+    if gt_durs is not None:
+        dur_raw_tensor = torch.clamp(gt_durs.clone(), min=0.0)
+    else:
+        dur_raw_tensor = tsm.dur_predictor(
+            sequence, speaker_ids, mask, 1.0, None, type_ids=type_ids, focus_mask=focus_mask
+        )
+    kwargs = {
+        "sequence": sequence,
+        "speaker_ids": speaker_ids,
+        "sr": 48000,
+        "symb_durs": symb_durs,
+        "durs_rate": durs_rate,
+        "pitch_coefs": pitch_coefs,
+        "device": "cpu",
+        "type_ids": type_ids,
+        "focus_mask": focus_mask,
+    }
+    if gt_pitch is not None:
+        kwargs["gt_pitch"] = gt_pitch
+    if gt_durs is not None:
+        kwargs["gt_durs"] = gt_durs
+    out, out_add = tsm(**kwargs)
+    reference = part.apply_tts(text=raw, speaker=voice, sample_rate=48000)
+    manual_audio = out.reshape(-1)
+    if manual_audio.shape != reference.shape or not torch.equal(manual_audio, reference):
+        raise SystemExit(f"markup forward differs from apply_tts for {raw!r} ({voice})")
+
+    if gt_pitch is not None:
+        pitch_raw = gt_pitch.clone()
+        pitch_eff = gt_pitch.clone()
+    else:
+        pitch_raw = tsm.pitch_predictor(
+            sequence, speaker_ids, mask, type_ids=type_ids, focus_mask=focus_mask
+        )
+        coef = torch.unsqueeze(pitch_coefs[0], 0)
+        pitch_eff = tsm.update_pitch_coef(pitch_raw.clone(), coef, speaker_ids)
+    dur_final = out_add
+    tacotron = tsm.tacotron
+    embedded = tacotron.embedding(sequence)
+    speaker = tacotron.speaker_embedding(speaker_ids).unsqueeze(1).expand(-1, seq_len, -1)
+    encoder = tacotron.encoder(embedded, mask, None)
+    cond = encoder + speaker
+    cond = cond + tacotron.pitch_proj(pitch_eff).transpose(1, 2)
+    expanded = tacotron.len_reg(cond, dur_final)
+    decoder = tacotron.decoder(expanded, None, None)
+    mel = tacotron.lin(decoder).transpose(1, 2)
+    backbone = tsm.vocoder.backbone(mel)
+    packed = tsm.vocoder.head.out(backbone).transpose(1, 2)
+    mag_raw, phase = torch.chunk(packed, 2, 1)
+    mag = torch.clamp(torch.exp(mag_raw), None, 100.0)
+    cos = torch.cos(phase)
+    sin = torch.sin(phase)
+    audio = tsm.vocoder(mel, 48000).reshape(-1)
+    return {
+        "state": {
+            "dur": dur_final,
+            "dur_raw": dur_raw_tensor,
+            "pitch": pitch_eff,
+            "pitch_raw": pitch_raw,
+            "encoder": encoder,
+            "cond": cond,
+            "expanded": expanded,
+            "decoder": decoder,
+            "mel": mel,
+            "backbone": backbone,
+            "mag": mag,
+            "cos": cos,
+            "sin": sin,
+            "audio": audio,
+        },
+        "entry": {
+            "text": raw,
+            "prepared": prepared,
+            "sequence": sequence[0].tolist(),
+            "focus_mask": focus_mask[0].tolist(),
+            "type_ids": type_ids[0].tolist(),
+            "base_type_ids": base_type_ids[0].tolist(),
+            "spans": [list(span) for span in spans],
+            "types": types_list,
+            "emph_spans": sorted(emph_spans),
+            "emph": emph,
+            "sos_cap": sos_cap,
+        },
     }
 
 
@@ -454,6 +680,25 @@ def main() -> None:
 
     with (OUT / "golden/text.jsonl").open("w", encoding="utf-8") as handle:
         for entry in texts:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    focus_entries = []
+    for index, raw in enumerate(FOCUS_CASES):
+        result = run_markup_pipeline(part, tsm, raw, "baya", classify_text, classify_sentence)
+        entry = {"id": index}
+        entry.update(result["entry"])
+        focus_entries.append(entry)
+        state = result["state"]
+        keys = ["dur", "dur_raw", "pitch", "pitch_raw", "mel", "audio"]
+        if index == 0:
+            keys += ["backbone", "mag", "cos", "sin", "encoder", "cond", "expanded", "decoder"]
+        write_safetensors(
+            OUT / f"golden/focus-{index}.safetensors",
+            {key: state[key] for key in keys},
+        )
+        print(f"focus golden {index}: {raw}", file=sys.stderr)
+    with (OUT / "golden/focus.jsonl").open("w", encoding="utf-8") as handle:
+        for entry in focus_entries:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     # Chunking and Cyrillic filter come from the v5_ru exporter (same contract as export_silero.py).

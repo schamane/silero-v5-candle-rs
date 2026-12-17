@@ -214,6 +214,174 @@ fn v5_6_goldens_match_python() {
     }
 }
 
+#[test]
+fn v5_6_focus_goldens_match_python() {
+    if cfg!(debug_assertions) {
+        if require_golden() {
+            panic!(
+                "SILERO_REQUIRE_GOLDEN gesetzt, aber Golden-Tests brauchen --release (candle im Debug-Build zu langsam)"
+            );
+        }
+        skip("Golden-Tests brauchen --release (candle im Debug-Build zu langsam)");
+        return;
+    }
+    for device in devices() {
+        eprintln!(
+            "v5_6_focus_goldens_match_python: Gerät {}",
+            device_name(&device)
+        );
+        let Some(model) = load_model(&device) else {
+            return;
+        };
+        check_focus_goldens(&model);
+    }
+}
+
+fn array_u32(entry: &serde_json::Value, key: &str) -> Vec<u32> {
+    entry[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("Feld {key} ist ein Array"))
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .unwrap_or_else(|| panic!("Feld {key} enthält nur Zahlen")) as u32
+        })
+        .collect()
+}
+
+fn check_focus_goldens(model: &Silero) {
+    let golden_dir = model_dir().join("golden");
+    let texts =
+        std::fs::read_to_string(golden_dir.join("focus.jsonl")).expect("golden/focus.jsonl lesbar");
+    let entries: Vec<serde_json::Value> = texts
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("focus.jsonl Zeile ist gültiges JSON"))
+        .collect();
+    for entry in &entries {
+        let id = entry["id"].as_u64().expect("Feld id ist eine Zahl");
+        let text = entry["text"].as_str().expect("Feld text ist ein String");
+        let stages = model
+            .debug_stages(text, "baya")
+            .expect("fokussierte Pipeline");
+        assert_eq!(
+            stages.prepared.sentence.iter().collect::<String>(),
+            entry["prepared"]
+                .as_str()
+                .expect("Feld prepared ist ein String"),
+            "Fokus {id}: prepared"
+        );
+        let sequence = array_u32(entry, "sequence");
+        assert_eq!(stages.ids, sequence, "Fokus {id}: sequence");
+        let expected_focus = array_u32(entry, "focus_mask");
+        assert_eq!(stages.focus_mask, expected_focus, "Fokus {id}: focus_mask");
+        let expected_types = array_u32(entry, "type_ids");
+        assert_eq!(stages.type_ids, expected_types, "Fokus {id}: type_ids");
+
+        let tensors = golden(&golden_dir.join(format!("focus-{id}.safetensors")));
+        let expected_dur: Vec<u32> = values(&tensors["dur"])
+            .into_iter()
+            .map(|value| value as u32)
+            .collect();
+        assert_eq!(stages.output.dur, expected_dur, "Fokus {id}: dur");
+        compare(
+            &format!("Fokus {id} dur_raw"),
+            &stages.output.dur_raw,
+            &tensors["dur_raw"],
+            1e-4,
+        );
+        compare(
+            &format!("Fokus {id} pitch_raw"),
+            &stages.output.pitch_raw,
+            &tensors["pitch_raw"],
+            1e-3,
+        );
+        compare(
+            &format!("Fokus {id} pitch"),
+            &stages.output.pitch,
+            &tensors["pitch"],
+            1e-3,
+        );
+        compare(
+            &format!("Fokus {id} mel"),
+            &stages.output.mel,
+            &tensors["mel"],
+            1e-3,
+        );
+        if let Some(backbone) = tensors.get("backbone") {
+            compare_relative(
+                &format!("Fokus {id} backbone"),
+                &stages.features,
+                backbone,
+                BACKBONE_TOLERANCE,
+                BACKBONE_RELATIVE,
+            );
+        }
+        if let Some(mag) = tensors.get("mag") {
+            compare_relative(
+                &format!("Fokus {id} mag"),
+                &stages.mag,
+                mag,
+                MAG_TOLERANCE,
+                MAG_RELATIVE,
+            );
+            compare(
+                &format!("Fokus {id} cos"),
+                &stages.cos,
+                &tensors["cos"],
+                2.5e-2,
+            );
+            compare(
+                &format!("Fokus {id} sin"),
+                &stages.sin,
+                &tensors["sin"],
+                2.5e-2,
+            );
+        }
+        let expected_audio = values(&tensors["audio"]);
+        compare_audio(
+            &format!("Fokus {id} audio"),
+            &stages.audio,
+            &expected_audio,
+            5e-3,
+        );
+        if id == 0 {
+            let synthesized = model
+                .synthesize(text, "baya")
+                .expect("synthesize mit Markup");
+            compare_audio(
+                &format!("Fokus {id} synthesize"),
+                &synthesized,
+                &expected_audio,
+                5e-3,
+            );
+            let chunked = model
+                .synthesize_text(text, "baya")
+                .expect("synthesize_text mit Markup");
+            assert_eq!(
+                synthesized, chunked,
+                "Fokus {id}: synthesize_text weicht ab"
+            );
+        }
+    }
+    let error = model
+        .synthesize("**привет мир**", "baya")
+        .expect_err("ungültiges Emphase-Markup muss fehlschlagen");
+    assert!(
+        error.to_string().contains("emphasis"),
+        "unerwarteter Fehler: {error}"
+    );
+    let mut chunks = model.synthesize_chunks("**привет мир**", "baya");
+    let error = chunks
+        .next()
+        .expect("ein Fehler-Element")
+        .expect_err("auch synthesize_chunks muss das Markup ablehnen");
+    assert!(
+        error.to_string().contains("emphasis"),
+        "unerwarteter Chunk-Fehler: {error}"
+    );
+}
+
 fn check_goldens(model: &Silero) {
     let dir = model_dir();
     let golden_dir = dir.join("golden");

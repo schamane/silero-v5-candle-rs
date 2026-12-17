@@ -626,6 +626,20 @@ impl Config {
         }
     }
 
+    /// Symbolzeichen zu einer ID-Folge, mit Fehler bei unbekannter ID.
+    pub(crate) fn tokens_for_ids(&self, ids: &[u32]) -> Result<Vec<char>> {
+        let chars = self.symbol_chars();
+        ids.iter()
+            .map(|&id| {
+                chars
+                    .get(id as usize)
+                    .copied()
+                    .filter(|ch| *ch != '\0')
+                    .ok_or_else(|| Error::Input(format!("unbekanntes Symbol {id} in der Sequenz")))
+            })
+            .collect()
+    }
+
     /// IDs für `|text~` (v5/v4) oder `text.~` (mykyta_v2).
     ///
     /// # Errors
@@ -650,6 +664,11 @@ impl Config {
         }
         ids.push(self.symbol_id('~')?);
         Ok(ids)
+    }
+
+    /// `true`, wenn `ch` ein Symbol aus `config.json` ist.
+    pub(crate) fn has_symbol(&self, ch: char) -> bool {
+        self.char_ids.contains_key(&ch)
     }
 
     /// # Errors

@@ -33,6 +33,7 @@ use config::{Architecture, Config, StressConfig};
 use error::{io_at, stage};
 use text::accentor::{AccentOptions, Accentor};
 use text::homosolver::HomoSolver;
+use text::markup::{Markup, MarkupConditions, focus_mask, parse_markup};
 #[cfg(not(feature = "test-util"))]
 use text::normalize::PreparedText;
 use text::normalize::{normalize_ukrainian_input, prepare_text_input, prepare_text_input_lang};
@@ -307,6 +308,12 @@ struct Accented<'s> {
     )]
     homo: Cow<'s, [char]>,
     accented: Cow<'s, [char]>,
+}
+
+/// Ein vorbereiteter Chunk samt optionalem Fokus-/Emphase-Markup (`v5_6_ru`).
+struct SynthesisInput {
+    prepared: PreparedText,
+    markup: Option<Markup>,
 }
 
 /// Obergrenze paralleler Chunks in [`Silero::synthesize_text`], unabhängig vom Backend.
@@ -813,7 +820,10 @@ impl Silero {
 
     fn prepare_text(&self, text: &str, voice: Option<&str>) -> PreparedText {
         let normalized = self.normalized_input(text, voice);
-        let text = normalized.as_ref();
+        self.prepare_text_normalized(normalized.as_ref(), voice)
+    }
+
+    fn prepare_text_normalized(&self, text: &str, voice: Option<&str>) -> PreparedText {
         let lang = voice.and_then(|voice| voice.split('_').next());
         if let Some(StressModel::Dictionary(dictionary)) = &self.stress {
             let source: Vec<char> = text.chars().collect();
@@ -824,6 +834,31 @@ impl Silero {
             prepare_text_input_lang(&self.config, &accented, lang)
         } else {
             prepare_text_input_lang(&self.config, text, lang)
+        }
+    }
+
+    fn supports_focus(&self) -> bool {
+        match &self.acoustic {
+            AcousticModel::FastPitch(acoustic) => acoustic.supports_focus(),
+            AcousticModel::Tacotron2(_) => false,
+        }
+    }
+
+    /// Vorbereitung mit optionalem `v5_6_ru`-Markup; andere Modelle filtrieren
+    /// Sterne wie bisher.
+    fn prepare_synthesis(&self, text: &str, voice: Option<&str>) -> Result<SynthesisInput> {
+        let normalized = self.normalized_input(text, voice);
+        let normalized = normalized.as_ref();
+        if self.supports_focus() {
+            let markup = parse_markup(normalized)?;
+            let prepared = self.prepare_text_normalized(&markup.clear, voice);
+            let markup = markup.has_focus.then_some(markup);
+            Ok(SynthesisInput { prepared, markup })
+        } else {
+            Ok(SynthesisInput {
+                prepared: self.prepare_text_normalized(normalized, voice),
+                markup: None,
+            })
         }
     }
 
@@ -930,11 +965,11 @@ impl Silero {
     /// Gibt [`Error::Input`] zurück, wenn der Text keine sprechbaren Zeichen enthält oder
     /// `voice` unbekannt ist, und [`Error::Pipeline`], wenn eine Stufe fehlschlägt.
     pub fn synthesize(&self, text: &str, voice: &str) -> Result<Vec<f32>> {
-        let prepared = self.prepare_text(text, Some(voice));
-        if !prepared.has_text {
+        let input = self.prepare_synthesis(text, Some(voice))?;
+        if !input.prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
-        self.synthesize_prepared(&prepared, self.resolve_voice(voice)?)
+        self.synthesize_prepared(&input, self.resolve_voice(voice)?)
     }
 
     /// Synthetisiert beliebig langen Text lazy: zerlegt ihn in Chunks von höchstens
@@ -950,7 +985,10 @@ impl Silero {
     ) -> impl Iterator<Item = Result<Vec<f32>>> + use<'model> {
         let voice_name = voice;
         let (voice_error, voice, chunks) = match self.resolve_voice(voice) {
-            Ok(voice) => (None, voice, self.prepared_chunks(text, Some(voice_name))),
+            Ok(voice) => match self.prepared_chunks(text, Some(voice_name)) {
+                Ok(chunks) => (None, voice, chunks),
+                Err(error) => (Some(error), Voice::default(), Vec::new()),
+            },
             Err(error) => (Some(error), Voice::default(), Vec::new()),
         };
         voice_error.map(Err).into_iter().chain(
@@ -978,7 +1016,7 @@ impl Silero {
     pub fn synthesize_text(&self, text: &str, voice: &str) -> Result<Vec<f32>> {
         let voice_name = voice;
         let voice = self.resolve_voice(voice)?;
-        let chunks = self.prepared_chunks(text, Some(voice_name));
+        let chunks = self.prepared_chunks(text, Some(voice_name))?;
         if chunks.is_empty() {
             return Err(Error::Input("text is empty".into()));
         }
@@ -1014,12 +1052,17 @@ impl Silero {
 
     /// Zerlegt `text` und bereitet jeden Chunk einmal vor; Chunks ohne sprechbare
     /// Zeichen entfallen.
-    fn prepared_chunks(&self, text: &str, voice: Option<&str>) -> Vec<PreparedText> {
+    fn prepared_chunks(&self, text: &str, voice: Option<&str>) -> Result<Vec<SynthesisInput>> {
         split_chunks(text, CHUNK_LIMIT)
             .iter()
-            .map(|chunk| self.prepare_text(chunk, voice))
-            .filter(|prepared| prepared.has_text)
-            .collect()
+            .map(|chunk| self.prepare_synthesis(chunk, voice))
+            .collect::<Result<Vec<_>>>()
+            .map(|chunks| {
+                chunks
+                    .into_iter()
+                    .filter(|chunk| chunk.prepared.has_text)
+                    .collect()
+            })
     }
 
     /// Löst die Stimme einmal je Aufruf auf, vor jeder BERT-Arbeit.
@@ -1071,16 +1114,24 @@ impl Silero {
         }
     }
 
-    fn acoustic_stage(&self, ids: &[u32], voice: Voice) -> Result<AcousticOutput> {
-        self.fast_pitch()?
-            .forward(ids, voice.id)
-            .map_err(stage("akustik"))
+    fn acoustic_stage(
+        &self,
+        ids: &[u32],
+        voice: Voice,
+        conditions: Option<&MarkupConditions>,
+    ) -> Result<AcousticOutput> {
+        let acoustic = self.fast_pitch()?;
+        match conditions {
+            Some(conditions) => acoustic.forward_marked(ids, voice.id, conditions),
+            None => acoustic.forward(ids, voice.id),
+        }
+        .map_err(stage("akustik"))
     }
 
     /// v4_ua: Akustik und HiFi-GAN komplett unter der Metal-Sperre.
     fn run_v4(&self, vocoder: &HifiGan, ids: &[u32], voice: Voice) -> Result<Vec<f32>> {
         let _metal = metal_guard(&self.device);
-        let output = self.acoustic_stage(ids, voice)?;
+        let output = self.acoustic_stage(ids, voice, None)?;
         vocoder
             .forward(&output.mel)
             .map_err(stage("vocoder"))?
@@ -1091,10 +1142,16 @@ impl Silero {
     }
 
     /// v5: Geräte-Stufen bis zum Readback unter der Sperre, ISTFT danach ohne.
-    fn run_v5(&self, vocoder: &V5Vocoder, ids: &[u32], voice: Voice) -> Result<Vec<f32>> {
+    fn run_v5(
+        &self,
+        vocoder: &V5Vocoder,
+        ids: &[u32],
+        voice: Voice,
+        conditions: Option<&MarkupConditions>,
+    ) -> Result<Vec<f32>> {
         let data = {
             let _metal = metal_guard(&self.device);
-            let output = self.acoustic_stage(ids, voice)?;
+            let output = self.acoustic_stage(ids, voice, conditions)?;
             vocoder.analyze(&output.mel)?
         };
         vocoder.overlap_add(&data)
@@ -1128,19 +1185,38 @@ impl Silero {
         Ok(audio)
     }
 
+    /// Fokus- und Emphase-Konditionierung für einen markierten Chunk.
+    fn markup_conditions(
+        &self,
+        input: &SynthesisInput,
+        ids: &[u32],
+        voice: Voice,
+    ) -> Result<Option<MarkupConditions>> {
+        let Some(markup) = &input.markup else {
+            return Ok(None);
+        };
+        let raw: Vec<char> = markup.clear.chars().collect();
+        let focus_accented = self.accent(&raw, voice)?;
+        let focus_text: String = focus_accented.accented.iter().collect();
+        let focus_ids = focus_mask(&self.config, &markup.original, &focus_text, ids.len());
+        let tokens = self.config.tokens_for_ids(ids)?;
+        Ok(Some(MarkupConditions::build(&tokens, focus_ids, markup)))
+    }
+
     /// Die schlanke Produktionspipeline: gibt jede Zwischengröße frei, sobald die nächste
     /// Stufe sie verbraucht hat, und kopiert den Satz nicht.
-    fn synthesize_prepared(&self, prepared: &PreparedText, voice: Voice) -> Result<Vec<f32>> {
-        if !prepared.has_text {
+    fn synthesize_prepared(&self, input: &SynthesisInput, voice: Voice) -> Result<Vec<f32>> {
+        if !input.prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
         let ids = {
-            let accented = self.accent(&prepared.sentence, voice)?;
+            let accented = self.accent(&input.prepared.sentence, voice)?;
             self.config.sequence(&accented.accented)?
         };
+        let conditions = self.markup_conditions(input, &ids, voice)?;
         match &self.vocoder {
             VocoderModel::V4(vocoder) => self.run_v4(vocoder, &ids, voice),
-            VocoderModel::V5(vocoder) => self.run_v5(vocoder, &ids, voice),
+            VocoderModel::V5(vocoder) => self.run_v5(vocoder, &ids, voice, conditions.as_ref()),
             VocoderModel::MykytaV2(vocoder) => self.run_mykyta_v2(vocoder, &ids),
         }
     }
@@ -1172,17 +1248,22 @@ impl Silero {
                 "debug_stages supports only v5 packages".into(),
             ));
         };
-        let prepared = self.prepare_text(text, Some(voice));
-        if !prepared.has_text {
+        let input = self.prepare_synthesis(text, Some(voice))?;
+        if !input.prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
         let voice = self.resolve_voice(voice)?;
-        let Accented { homo, accented } = self.accent(&prepared.sentence, voice)?;
+        let Accented { homo, accented } = self.accent(&input.prepared.sentence, voice)?;
         let (homo, accented) = (homo.into_owned(), accented.into_owned());
         let ids = self.config.sequence(&accented)?;
+        let conditions = self.markup_conditions(&input, &ids, voice)?;
+        let (focus_mask, type_ids) = conditions
+            .as_ref()
+            .map(|conditions| (conditions.focus_ids.clone(), conditions.type_ids.clone()))
+            .unwrap_or_default();
         // Der Rest greift auf das Gerät zu (auch die Tensor-Sichten unten): Sperre bis zum Ende.
         let _metal = metal_guard(&self.device);
-        let output = self.acoustic_stage(&ids, voice)?;
+        let output = self.acoustic_stage(&ids, voice, conditions.as_ref())?;
         let features = vocoder.features(&output.mel)?;
         let spectrum = vocoder.spectrum(&features)?;
         let data = vocoder.readback(&spectrum)?;
@@ -1201,10 +1282,12 @@ impl Silero {
             stage_view(&spectrum.sin)?,
         );
         Ok(Stages {
-            prepared,
+            prepared: input.prepared,
             homo,
             accented,
             ids,
+            focus_mask,
+            type_ids,
             output,
             features,
             mag,
@@ -1249,6 +1332,8 @@ pub struct Stages {
     pub homo: Vec<char>,
     pub accented: Vec<char>,
     pub ids: Vec<u32>,
+    pub focus_mask: Vec<u32>,
+    pub type_ids: Vec<u32>,
     pub output: acoustic::forward::AcousticOutput,
     pub features: Tensor,
     pub mag: Tensor,

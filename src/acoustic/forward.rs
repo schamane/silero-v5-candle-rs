@@ -8,7 +8,8 @@ use super::hourglass::HourGlass;
 use super::predictors::Predictors;
 use super::transformer::{ForwardTransformer, embedding, speaker_vector};
 use crate::config::{Architecture, Config, MAX_POSITIONS};
-use crate::text::type_ids::type_ids_for_tokens;
+use crate::text::markup::MarkupConditions;
+use crate::text::type_ids::{TYPE_COUNT, type_ids_for_tokens};
 
 pub(crate) struct Tacotron {
     embedding: Tensor,
@@ -166,6 +167,7 @@ pub(crate) struct Acoustic {
     pub predictors: Predictors,
     architecture: Architecture,
     symbol_chars: Vec<char>,
+    device: Device,
 }
 
 #[cfg_attr(
@@ -205,13 +207,44 @@ impl Acoustic {
             predictors,
             architecture,
             symbol_chars: config.symbol_chars(),
+            device: device.clone(),
         })
     }
 
+    /// `true`, wenn beide Prädiktoren Fokus-Embeddings tragen (`v5_6_ru`).
+    pub(crate) fn supports_focus(&self) -> bool {
+        self.predictors.supports_focus()
+    }
+
     pub(crate) fn forward(&self, ids: &[u32], speaker_id: u32) -> Result<AcousticOutput> {
+        self.forward_inner(ids, speaker_id, None)
+    }
+
+    pub(crate) fn forward_marked(
+        &self,
+        ids: &[u32],
+        speaker_id: u32,
+        conditions: &MarkupConditions,
+    ) -> Result<AcousticOutput> {
+        self.forward_inner(ids, speaker_id, Some(conditions))
+    }
+
+    fn forward_inner(
+        &self,
+        ids: &[u32],
+        speaker_id: u32,
+        conditions: Option<&MarkupConditions>,
+    ) -> Result<AcousticOutput> {
         if ids.len() > MAX_POSITIONS {
             candle_core::bail!("Sequenz zu lang: {} Symbole > {MAX_POSITIONS}", ids.len());
         }
+        let Some(conditions) = conditions else {
+            return self.forward_plain(ids, speaker_id);
+        };
+        self.forward_marked_inner(ids, speaker_id, conditions)
+    }
+
+    fn forward_plain(&self, ids: &[u32], speaker_id: u32) -> Result<AcousticOutput> {
         let type_ids = if self.predictors.needs_type_ids() {
             let mut tokens = Vec::with_capacity(ids.len());
             for &id in ids {
@@ -226,7 +259,7 @@ impl Acoustic {
         };
         let dur_raw = self
             .predictors
-            .durations(ids, speaker_id, type_ids.as_deref())?;
+            .durations(ids, speaker_id, type_ids.as_deref(), None)?;
         let dur = postprocess_durations(&dur_raw, 1.0, self.architecture)?;
         let frames = dur
             .iter()
@@ -236,7 +269,7 @@ impl Acoustic {
         }
         let pitch_raw = self
             .predictors
-            .pitch(ids, speaker_id, type_ids.as_deref())?;
+            .pitch(ids, speaker_id, type_ids.as_deref(), None)?;
         let pitch = update_pitch(&pitch_raw)?;
         let out = self.tacotron.forward(ids, speaker_id, &pitch, &dur)?;
         Ok(AcousticOutput {
@@ -251,6 +284,249 @@ impl Acoustic {
             mel: out.mel,
         })
     }
+
+    fn forward_marked_inner(
+        &self,
+        ids: &[u32],
+        speaker_id: u32,
+        conditions: &MarkupConditions,
+    ) -> Result<AcousticOutput> {
+        if conditions.focus_ids.len() != ids.len()
+            || conditions.base_type_ids.len() != ids.len()
+            || conditions.type_ids.len() != ids.len()
+        {
+            candle_core::bail!(
+                "Markup-Konditionierung passt nicht zur Sequenzlänge {}",
+                ids.len()
+            );
+        }
+        if !self.predictors.supports_focus() {
+            candle_core::bail!("Fokus-Markup wird von diesem Modell nicht unterstützt");
+        }
+        let focus_ids = conditions.focus_ids.as_slice();
+        let type_ids = conditions.type_ids.as_slice();
+        let base_type_ids = conditions.base_type_ids.as_slice();
+        let emph = type_ids.first().copied().unwrap_or(0) >= TYPE_COUNT;
+        let sos_cap = if emph { 20 } else { 5 };
+        let emph_pitch = self.predictors.pitch_supports_emphasis();
+        let options = DurationOptions {
+            architecture: self.architecture,
+            sos_cap,
+            emph,
+        };
+
+        let (dur_raw, dur, pitch_raw, pitch) = if conditions.spans.len() > 1 {
+            let len = ids.len();
+            let zero_focus = vec![0u32; len];
+            let full_pitch_tensor =
+                self.predictors
+                    .pitch(ids, speaker_id, Some(base_type_ids), Some(&zero_focus))?;
+            let mut full_pitch = tensor_values(&full_pitch_tensor)?;
+            let full_durs_logits = self.predictors.durations(
+                ids,
+                speaker_id,
+                Some(base_type_ids),
+                Some(&zero_focus),
+            )?;
+            let mut full_durs: Vec<f32> = tensor_values(&full_durs_logits)?
+                .into_iter()
+                .map(|value| value.exp() - 1.0)
+                .collect();
+
+            for (span_index, &(a, b)) in conditions.spans.iter().enumerate() {
+                if a >= b || !focus_ids[a..b].iter().any(|&value| value > 0) {
+                    continue;
+                }
+                let base_tid = conditions
+                    .sentence_types
+                    .get(span_index)
+                    .copied()
+                    .unwrap_or(0);
+                let emph_span = conditions
+                    .emphasis_spans
+                    .get(span_index)
+                    .copied()
+                    .unwrap_or(false);
+                let tid = base_tid + if emph_span { TYPE_COUNT } else { 0 };
+                let tid_pitch = if emph_span && emph_pitch {
+                    tid
+                } else {
+                    base_tid
+                };
+
+                let mut short_seq = Vec::with_capacity(b - a + 2);
+                short_seq.push(ids[0]);
+                short_seq.extend_from_slice(&ids[a..b]);
+                short_seq.push(ids[len - 1]);
+                let mut short_focus = Vec::with_capacity(b - a + 2);
+                short_focus.push(focus_ids[a]);
+                short_focus.extend_from_slice(&focus_ids[a..b]);
+                short_focus.push(0);
+                let short_type = vec![tid_pitch; short_seq.len()];
+                let short_pitch = tensor_values(&self.predictors.pitch(
+                    &short_seq,
+                    speaker_id,
+                    Some(&short_type),
+                    Some(&short_focus),
+                )?)?;
+                if full_pitch.len() < b || short_pitch.len() < b - a + 2 {
+                    candle_core::bail!("Pitch-Fenster für Span {span_index} zu kurz");
+                }
+                for (offset, value) in short_pitch[1..short_pitch.len() - 1].iter().enumerate() {
+                    full_pitch[a + offset] = *value;
+                }
+
+                let lo = if span_index > 0 {
+                    conditions.spans[span_index - 1].0
+                } else {
+                    a
+                };
+                let hi = if span_index + 1 < conditions.spans.len() {
+                    conditions.spans[span_index + 1].1
+                } else {
+                    b
+                };
+                let end_k = if span_index + 1 < conditions.spans.len() {
+                    conditions.spans[span_index + 1].0
+                } else {
+                    b
+                };
+                let mut focus_k = vec![0u32; len];
+                focus_k[a..b].copy_from_slice(&focus_ids[a..b]);
+                let mut type_k = base_type_ids.to_vec();
+                if a < end_k {
+                    type_k[a..end_k].fill(tid);
+                }
+                let mut win_seq = Vec::with_capacity(hi - lo + 2);
+                win_seq.push(ids[0]);
+                win_seq.extend_from_slice(&ids[lo..hi]);
+                win_seq.push(ids[len - 1]);
+                let mut win_focus = Vec::with_capacity(hi - lo + 2);
+                win_focus.push(focus_k[lo]);
+                win_focus.extend_from_slice(&focus_k[lo..hi]);
+                win_focus.push(0);
+                let mut win_type = Vec::with_capacity(hi - lo + 2);
+                win_type.push(type_k[lo]);
+                win_type.extend_from_slice(&type_k[lo..hi]);
+                win_type.push(type_k[hi - 1]);
+                let win_durs = tensor_values(&self.predictors.durations(
+                    &win_seq,
+                    speaker_id,
+                    Some(&win_type),
+                    Some(&win_focus),
+                )?)?;
+                let a0 = if emph_span { a + 1 } else { a };
+                if a0 < b {
+                    let start = a0 - lo + 1;
+                    let count = b - a0;
+                    if start + count > win_durs.len() || a0 + count > full_durs.len() {
+                        candle_core::bail!("Dauer-Fenster für Span {span_index} zu kurz");
+                    }
+                    for offset in 0..count {
+                        full_durs[a0 + offset] = win_durs[start + offset].exp() - 1.0;
+                    }
+                }
+            }
+            for value in &mut full_durs {
+                if *value < 0.0 {
+                    *value = 0.0;
+                }
+            }
+            let dur_raw = Tensor::from_vec(full_durs, (1, len), &self.device)?;
+            let dur = durations_from_exp(&dur_raw, options)?;
+            let pitch = Tensor::from_vec(full_pitch, (1, 1, len), &self.device)?;
+            (dur_raw, dur, pitch.clone(), pitch)
+        } else {
+            let dur_raw =
+                self.predictors
+                    .durations(ids, speaker_id, Some(type_ids), Some(focus_ids))?;
+            let dur = durations_from_logits(&dur_raw, options)?;
+            if conditions.has_emphasis && !emph_pitch {
+                let pitch_raw =
+                    self.predictors
+                        .pitch(ids, speaker_id, Some(base_type_ids), Some(focus_ids))?;
+                (dur_raw, dur, pitch_raw.clone(), pitch_raw)
+            } else {
+                let pitch_raw =
+                    self.predictors
+                        .pitch(ids, speaker_id, Some(type_ids), Some(focus_ids))?;
+                let pitch = update_pitch(&pitch_raw)?;
+                (dur_raw, dur, pitch_raw, pitch)
+            }
+        };
+        let frames = dur
+            .iter()
+            .fold(0usize, |total, count| total.saturating_add(*count as usize));
+        if frames > MAX_POSITIONS {
+            candle_core::bail!("Audio zu lang: {frames} Frames > {MAX_POSITIONS}");
+        }
+        let out = self.tacotron.forward(ids, speaker_id, &pitch, &dur)?;
+        Ok(AcousticOutput {
+            dur,
+            dur_raw,
+            pitch_raw,
+            pitch,
+            encoder: out.encoder,
+            cond: out.cond,
+            expanded: out.expanded,
+            decoder: out.decoder,
+            mel: out.mel,
+        })
+    }
+}
+
+struct DurationOptions {
+    architecture: Architecture,
+    sos_cap: u32,
+    emph: bool,
+}
+
+fn tensor_values(tensor: &Tensor) -> Result<Vec<f32>> {
+    tensor.flatten_all()?.to_vec1::<f32>()
+}
+
+fn durations_from_logits(raw: &Tensor, options: DurationOptions) -> Result<Vec<u32>> {
+    let dur = tensor_values(raw)?
+        .into_iter()
+        .map(|value| ((value.exp() - 1.0).max(0.0)).round_ties_even())
+        .collect();
+    finalize_durations(dur, options)
+}
+
+fn durations_from_exp(raw: &Tensor, options: DurationOptions) -> Result<Vec<u32>> {
+    let dur = tensor_values(raw)?
+        .into_iter()
+        .map(|value| value.max(0.0).round_ties_even())
+        .collect();
+    finalize_durations(dur, options)
+}
+
+fn finalize_durations(mut dur: Vec<f32>, options: DurationOptions) -> Result<Vec<u32>> {
+    let len = dur.len();
+    if len < 3 {
+        candle_core::bail!("Sequenz zu kurz für die Dauer-Korrekturen: {len} < 3 Symbole");
+    }
+    if options.architecture == Architecture::V5 {
+        if dur[0] > options.sos_cap as f32 {
+            dur[0] = options.sos_cap as f32;
+        }
+        if options.emph {
+            let limit = 5usize.min(len - 1);
+            for value in &mut dur[1..limit] {
+                if *value < 5.0 {
+                    *value = 5.0;
+                }
+            }
+        }
+        if dur[len - 1] > 7.0 {
+            dur[len - 1] = 7.0;
+        }
+        dur[len - 2] = 13.0;
+        if dur[len - 3] > 13.0 {
+            dur[len - 3] = 13.0;
+        }
+    }
+    Ok(dur.into_iter().map(|value| value as u32).collect())
 }
 
 #[cfg(test)]

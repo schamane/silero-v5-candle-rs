@@ -25,8 +25,9 @@ The crate is a port of the Silero TorchScript pipeline and owns all of it:
 - `HomoSolver` and Russian accentor (`v5_ru`, `v5_6_ru`): rubert-tiny2-shaped
   BERT plus n-gram stress/`ё` heads, the exception list and an optional
   Wiktionary stress dictionary; for `v5_6_ru` additionally phrase rules from
-  `phrases.json`, 300-character context cleaning and utterance type/focus
-  conditioning in the predictors; Ukrainian n-gram accentor for
+  `phrases.json`, 300-character context cleaning, utterance type/focus
+  conditioning in the predictors and focus/emphasis markup (`*word*`,
+  `**word**`); Ukrainian n-gram accentor for
   `v5_cis_base_nostress` and, if bundled, `v5_cis_ext`;
 - acoustic model: duration/pitch predictors, encoder, LengthRegulator, HourGlass;
   Tacotron2/LSTM for `mykyta_v2`;
@@ -92,7 +93,22 @@ thread poisons candle's command encoder for later Metal calls.
 Long text should use `Silero::synthesize_text`, which splits it into chunks of at most 400 characters and joins the audio without a pause. Chunks run in parallel on both CPU and Metal, up to `MAX_PARALLEL_CHUNKS` (8) for v5; `v4_ua` uses 4 because its kernel-11 convs need large `im2col` scratch.
 
 Five voices: `aidar`, `baya`, `kseniya`, `xenia`, `eugene`. Plain text only: no SSML
-pauses, no `speaker="random"`.
+pauses, no `speaker="random"`; `v5_6_ru` additionally accepts `*word*` focus and
+`**word**` emphasis markup (see below).
+
+### Focus and emphasis markup (`v5_6_ru`)
+
+`v5_6_ru` accepts the plain-text emphasis markup of the newer Silero package:
+`*слово*` marks a focus word (focus strength 3) and `**слово**` additionally
+marks emphasis. Emphasis shifts the sentence's utterance-type IDs in the duration
+predictor by 6; the pitch predictor keeps the base types because its table has six
+rows. Malformed `**` markup fails with `Error::Input` (`invalid emphasis markup`).
+The markup is parsed before text normalization: `**слово**` becomes `*слово*`,
+all stars are removed from the model text, and the focus mask is reconstructed
+from the accentor output on the star-free text. Multi-sentence focus follows the
+TorchScript package's per-sentence pitch window and neighbour-window duration
+refinement. Other packages keep the previous behavior and drop `*` as an
+unsupported character.
 
 ### Optional stress dictionary
 
@@ -400,12 +416,14 @@ Run it once with `uv run scripts/export_silero.py`. An optional
 `stress_dict.tsv` (see above) can be added afterwards.
 
 The newer Russian package `v5_6_ru.pt` (SHA-256 `04cc9b1d…b2e`) is exported by
-`scripts/export_silero_v5_6.py` to `models/silero-v5_6-ru/` (~305 MB with goldens).
+`scripts/export_silero_v5_6.py` to `models/silero-v5_6-ru/` (~309 MB with goldens).
 It uses the same voices, symbols and loader as `v5_ru`; the forward pass adds
 utterance-type/focus embeddings, loads the 19,660-entry exception list, and
 dispatches homographs through phrase rules plus cleaned 300-character context
 windows. The exporter also extracts `phrases.json` from the package's compiled
-phrase regexes and writes row-wise homograph logits. Run
+phrase regexes, writes row-wise homograph logits, and emits the nine
+`golden/focus-*.safetensors` plus `golden/focus.jsonl` focus/emphasis cases
+(focus, emphasis, punctuation, hyphen, question and multi-sentence windows). Run
 `uv run scripts/export_silero_v5_6.py /tmp/v5_6_ru.pt`; the optional
 `stress_dict.tsv` works the same way.
 
@@ -443,7 +461,7 @@ uv run scripts/export_accentor_uk.py
 cargo test                                    # unit tests; goldens skip without the model
 cargo test --features test-util               # published crate: compiles the golden tests
 cargo test --release --test golden            # 34 sentences against the Python reference
-cargo test --release --test golden_v5_6       # 34 sentences of the newer v5_6_ru export
+cargo test --release --test golden_v5_6       # 34 sentences + 9 focus/emphasis cases of v5_6_ru
 cargo test --release --no-default-features --test golden   # same suite on the CPU
 cargo test --release --no-default-features --features accelerate --test golden
 cargo test --release --test golden_cis        # Ukrainian sentence against the Python reference
@@ -480,6 +498,9 @@ already pass unchanged. The `v5_6_ru` vocoder amplifies a 1e-5 mel difference by
 up to ~1500x, so `tests/golden_v5_6.rs` uses `backbone` 1.5e-2 + 1e-3·|expected|
 (measured CPU 6.04e-3, Metal 9.37e-3), `mag` 5e-3 + 5e-3·|expected| (measured
 3.78e-3), `cos`/`sin` 2.5e-2 (measured 1.48e-2) and audio 5e-3 (measured 1.94e-3).
+The nine focus/emphasis goldens use the same bounds; measured maxima are
+`dur_raw` 4.8e-6 CPU / 1.5e-5 Metal, `pitch` 1.6e-6, `mel` 1.4e-5 and audio
+2.2e-4 CPU / 1.1e-4 Metal.
 Its homograph logits are evaluated one row at a time because the TorchScript
 model has no attention mask while the Rust forward masks padding. Metal and CPU audio differ by at most 1.6e-5 on a short
 text, 2.1e-4 on a long text and 2.8e-4 over the corpus (about 9 int16 LSB; test tolerance
