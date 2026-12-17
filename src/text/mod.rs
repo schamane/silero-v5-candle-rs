@@ -7,3 +7,4 @@ mod ngram;
 pub(crate) mod normalize;
 pub(crate) mod stress_dict;
 mod tokens;
+pub(crate) mod type_ids;

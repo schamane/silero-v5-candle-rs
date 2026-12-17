@@ -58,6 +58,84 @@ def write_safetensors(path: Path, tensors: dict[str, torch.Tensor]) -> None:
     save_file({name: contiguous(value) for name, value in tensors.items()}, str(path))
 
 
+def homosolver_phrase_table(compiled_phrases: dict) -> dict:
+    """Decode the compiled phrase regexes into a JSON-friendly rule table.
+
+    `HomoSolver._load_phrases_dict` builds one regex per word with one named
+    group per stressed variant. The AST contains only literals, alternations and
+    the boundary assertions; expand it back into ordered phrase lists.
+    """
+    from re import _constants, _parser
+
+    def decapitalize_stress(word: str) -> str:
+        for index, char in enumerate(word):
+            if char.isupper():
+                return word[:index] + "+" + word[index:].lower()
+        raise ValueError(f"no stress marker in {word!r}")
+
+    def expand(nodes) -> list[str]:
+        results = [""]
+        for op, argument in nodes:
+            if op is _constants.LITERAL:
+                char = chr(argument)
+                results = [prefix + char for prefix in results]
+            elif op is _constants.BRANCH:
+                choices: list[str] = []
+                for branch in argument[1]:
+                    choices.extend(expand(branch))
+                results = [prefix + choice for prefix in results for choice in choices]
+            elif op is _constants.IN:
+                choices = []
+                for inner_op, inner in argument:
+                    if inner_op is _constants.LITERAL:
+                        choices.append(chr(inner))
+                    elif inner_op is _constants.RANGE:
+                        choices.extend(chr(code) for code in range(inner[0], inner[1] + 1))
+                    else:
+                        raise ValueError(f"unsupported phrase class node {inner_op}")
+                results = [prefix + choice for prefix in results for choice in choices]
+            else:
+                raise ValueError(f"unsupported phrase regex node {op}")
+        return results
+
+    def parse(pattern) -> list[dict]:
+        parsed = _parser.parse(pattern.pattern, pattern.flags)
+        if (
+            len(parsed) == 1
+            and parsed[0][0] is _constants.BRANCH
+            and parsed[0][1][0] is None
+        ):
+            branches = parsed[0][1][1]
+        else:
+            branches = [list(parsed)]
+        names = {index: name for name, index in pattern.groupindex.items()}
+        variants = []
+        for branch in branches:
+            nodes = list(branch)
+            if len(nodes) != 1 or nodes[0][0] is not _constants.SUBPATTERN:
+                raise ValueError(f"unexpected phrase branch in {pattern.pattern[:120]}")
+            group_id, _, _, body = nodes[0][1]
+            body = list(body)
+            if (
+                len(body) < 3
+                or body[0][0] is not _constants.ASSERT_NOT
+                or body[-1][0] is not _constants.ASSERT_NOT
+            ):
+                raise ValueError(f"unexpected phrase body in {pattern.pattern[:120]}")
+            variants.append(
+                {
+                    "variant": decapitalize_stress(names[group_id]),
+                    "phrases": expand(body[1:-1]),
+                }
+            )
+        return variants
+
+    return {
+        str(word): parse(pattern)
+        for word, pattern in sorted(compiled_phrases.items())
+    }
+
+
 def postprocess_durations(raw: torch.Tensor) -> torch.Tensor:
     """`exp(pred) - 1`, clamp, round, `cap_sos(5)` and `fx_durs` without emphasis."""
     dur = torch.exp(raw) - 1
@@ -167,11 +245,21 @@ def homo_logits(homosolver, sentence: str):
         words.append(word)
     if not sents:
         return None, None, []
-    padded = torch.nn.utils.rnn.pad_sequence(
-        sents, batch_first=True, padding_value=homosolver.tokenizer.pad_token_id
-    )
+    # The TorchScript model has no attention mask; padding rows would attend to
+    # pad tokens. Evaluate one row at a time so the golden matches the Rust
+    # masked forward (and stays independent of batch composition).
     with torch.no_grad():
-        logits = homosolver.model(padded, torch.LongTensor(starts), torch.LongTensor(ends))
+        logits = torch.cat(
+            [
+                homosolver.model(
+                    ids.unsqueeze(0),
+                    torch.LongTensor([start]),
+                    torch.LongTensor([end]),
+                )
+                for ids, start, end in zip(sents, starts, ends)
+            ],
+            dim=0,
+        )
     return logits, torch.round(torch.sigmoid(logits)), words
 
 
@@ -288,6 +376,16 @@ def main() -> None:
 
     (OUT / "homodict.json").write_text(
         json.dumps(homosolver.homodict, ensure_ascii=False, indent=0, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    (OUT / "phrases.json").write_text(
+        json.dumps(
+            homosolver_phrase_table(homosolver.compiled_phrases),
+            ensure_ascii=False,
+            indent=0,
+            sort_keys=True,
+        )
+        + "\n",
         encoding="utf-8",
     )
 

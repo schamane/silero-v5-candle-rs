@@ -4,7 +4,8 @@
 
 Silero text-to-speech in Rust on [candle](https://github.com/huggingface/candle).
 One plain-text chunk in, 48 kHz mono f32 PCM out. Metal on macOS; CPU where Metal
-is unavailable or disabled. Russian (`v5_ru`), the CIS base model
+is unavailable or disabled. Russian (`v5_ru`, including the newer `v5_6_ru`
+export), the CIS base model
 (`v5_cis_base_nostress`), `v5_cis_ext`, the experimental dedicated Ukrainian
 `v4_ua` and the quality winner `mykyta_v2` are supported. Both CIS packages can
 bundle the Ukrainian n-gram accentor; for `v5_cis_ext` it is optional and only
@@ -21,10 +22,12 @@ result and owns the releases.
 The crate is a port of the Silero TorchScript pipeline and owns all of it:
 
 - text frontend: normalization, symbol mapping, chunk splitting;
-- `HomoSolver` and Russian accentor (`v5_ru`): rubert-tiny2-shaped BERT plus
-  n-gram stress/`ё` heads, the exception list and an optional Wiktionary stress
-  dictionary; Ukrainian n-gram accentor for `v5_cis_base_nostress` and, if
-  bundled, `v5_cis_ext`;
+- `HomoSolver` and Russian accentor (`v5_ru`, `v5_6_ru`): rubert-tiny2-shaped
+  BERT plus n-gram stress/`ё` heads, the exception list and an optional
+  Wiktionary stress dictionary; for `v5_6_ru` additionally phrase rules from
+  `phrases.json`, 300-character context cleaning and utterance type/focus
+  conditioning in the predictors; Ukrainian n-gram accentor for
+  `v5_cis_base_nostress` and, if bundled, `v5_cis_ext`;
 - acoustic model: duration/pitch predictors, encoder, LengthRegulator, HourGlass;
   Tacotron2/LSTM for `mykyta_v2`;
 - vocoder: ConvNeXt backbone and ISTFT head for v5; HiFi-GAN/PQMF generator for
@@ -93,8 +96,9 @@ pauses, no `speaker="random"`.
 
 ### Optional stress dictionary
 
-`v5_ru` already ships a 16,969-entry `exceptions.tsv`. For broader coverage, the
-RU accentor also reads an optional `models/silero-v5-ru/stress_dict.tsv`
+`v5_ru` already ships a 16,969-entry `exceptions.tsv` (`v5_6_ru` has 19,660).
+For broader coverage, the RU accentor also reads an optional
+`models/silero-v5-ru/stress_dict.tsv` or `models/silero-v5_6-ru/stress_dict.tsv`
 (`word<TAB>position`, lowercase, 1-based stressed character, sorted by word). Generate it
 from the public [Wiktionary-derived list](https://github.com/eugenysilin/russian-ukrainian-stress-data):
 
@@ -395,6 +399,16 @@ and writes f32 safetensors plus golden tensors to `models/silero-v5-ru/` (~298 M
 Run it once with `uv run scripts/export_silero.py`. An optional
 `stress_dict.tsv` (see above) can be added afterwards.
 
+The newer Russian package `v5_6_ru.pt` (SHA-256 `04cc9b1d…b2e`) is exported by
+`scripts/export_silero_v5_6.py` to `models/silero-v5_6-ru/` (~305 MB with goldens).
+It uses the same voices, symbols and loader as `v5_ru`; the forward pass adds
+utterance-type/focus embeddings, loads the 19,660-entry exception list, and
+dispatches homographs through phrase rules plus cleaned 300-character context
+windows. The exporter also extracts `phrases.json` from the package's compiled
+phrase regexes and writes row-wise homograph logits. Run
+`uv run scripts/export_silero_v5_6.py /tmp/v5_6_ru.pt`; the optional
+`stress_dict.tsv` works the same way.
+
 For Ukrainian, `scripts/export_silero_cis.py` reads `v5_cis_ext.pt`
 (SHA-256 `e8185323…06eed2`) and writes `models/silero-v5-cis-ext/` (~97 MB with
 the accentor). Both CIS exporters write `alphabet` and the single-character-key
@@ -429,6 +443,7 @@ uv run scripts/export_accentor_uk.py
 cargo test                                    # unit tests; goldens skip without the model
 cargo test --features test-util               # published crate: compiles the golden tests
 cargo test --release --test golden            # 34 sentences against the Python reference
+cargo test --release --test golden_v5_6       # 34 sentences of the newer v5_6_ru export
 cargo test --release --no-default-features --test golden   # same suite on the CPU
 cargo test --release --no-default-features --features accelerate --test golden
 cargo test --release --test golden_cis        # Ukrainian sentence against the Python reference
@@ -461,14 +476,21 @@ stays at 1.4e-5. On Metal, `backbone` uses 5e-3 (measured 3.7e-3) and `mag`
 2.5e-2 (measured 1.7e-2) because f32 GEMMs accumulate in a different order; all other
 bounds, including audio at 5e-3, are shared. The Accelerate/MKL CPU path uses a
 `backbone` bound of 2e-3 (measured 1.43e-3) for the same reason; the CIS goldens
-already pass unchanged. Metal and CPU audio differ by at most 1.6e-5 on a short
+already pass unchanged. The `v5_6_ru` vocoder amplifies a 1e-5 mel difference by
+up to ~1500x, so `tests/golden_v5_6.rs` uses `backbone` 1.5e-2 + 1e-3·|expected|
+(measured CPU 6.04e-3, Metal 9.37e-3), `mag` 5e-3 + 5e-3·|expected| (measured
+3.78e-3), `cos`/`sin` 2.5e-2 (measured 1.48e-2) and audio 5e-3 (measured 1.94e-3).
+Its homograph logits are evaluated one row at a time because the TorchScript
+model has no attention mask while the Rust forward masks padding. Metal and CPU audio differ by at most 1.6e-5 on a short
 text, 2.1e-4 on a long text and 2.8e-4 over the corpus (about 9 int16 LSB; test tolerance
 1e-3 in `tests/metal_vs_cpu.rs`); Accelerate vs. pure CPU differs by at most 2.2e-3
 over the 34-sentence corpus. The largest measured audio difference is 2.9e-3 (sentence 4,
 aidar); sentence 33 is about 3.9e-5. Sentence 33 covers the multi-homograph path.
-`HomoSolver::forward` masks padding; because each batch row marks the same sentence,
-its rows have equal BERT token counts and the mask is all ones, so the padding path is
-covered separately by the `padded_rows_match_single_rows` unit test. For
+`HomoSolver::forward` masks padding; in `v5_ru` each batch row marks the same
+sentence, so its rows have equal BERT token counts and the mask is all ones; the
+padding path is covered separately by the `padded_rows_match_single_rows` unit
+test (and `v5_6` windows can differ in length, so its homo logits are stored
+row-wise). For
 `v5_cis_base_nostress`, the ConvNeXt and magnitude
 intermediates use scaled tolerances because a 1e-5 mel difference amplifies to ~5e-3; the
 same Rust backbone on Python's mel differs by only 1e-4, and the measured audio difference

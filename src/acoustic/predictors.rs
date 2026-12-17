@@ -8,9 +8,25 @@ use super::transformer::{ForwardTransformer, embedding, speaker_vector};
 pub(crate) struct SeriesPredictor {
     embedding: Tensor,
     speaker: Tensor,
+    type_embedding: Option<Tensor>,
+    /// Zeile 0 der Fokus-Tabelle als `[1, 1, 64]`; `v5_6_ru` addiert sie immer,
+    /// weil die Pipeline eine Null-Fokusmaske übergibt.
+    focus_zero: Option<Tensor>,
     transformer: ForwardTransformer,
     lin: Linear,
     device: Device,
+}
+
+fn optional_embedding(vb: &VarBuilder, name: &str) -> Result<Option<Tensor>> {
+    if !vb.contains_tensor(name) {
+        return Ok(None);
+    }
+    let table = vb.get_unchecked(name)?;
+    let dims = table.dims();
+    if dims.len() != 2 || dims[0] == 0 || dims[1] != 64 {
+        candle_core::bail!("{name}: Form {dims:?} statt [N, 64]");
+    }
+    Ok(Some(table))
 }
 
 impl SeriesPredictor {
@@ -25,21 +41,46 @@ impl SeriesPredictor {
             super::transformer::embedding_table(vb.pp("speaker_embedding"), speaker_count, 64)?;
         let transformer = ForwardTransformer::load(vb.pp("transformer"), 64, 64, 2, 4, 1e-5)?;
         let lin = candle_nn::linear(64, 1, vb.pp("lin"))?;
+        let type_embedding = optional_embedding(&vb, "type_embedding.weight")?;
+        let focus_zero = optional_embedding(&vb, "focus_embedding.weight")?
+            .map(|table| table.narrow(0, 0, 1)?.unsqueeze(0))
+            .transpose()?;
         Ok(Self {
             embedding,
             speaker,
+            type_embedding,
+            focus_zero,
             transformer,
             lin,
             device: device.clone(),
         })
     }
 
+    pub(crate) fn has_type_embedding(&self) -> bool {
+        self.type_embedding.is_some()
+    }
+
     /// `text` sind die Symbol-IDs; Rückgabe `[1, T, 1]`.
-    pub(crate) fn forward(&self, ids: &[u32], speaker_id: u32) -> Result<Tensor> {
+    pub(crate) fn forward(
+        &self,
+        ids: &[u32],
+        speaker_id: u32,
+        type_ids: Option<&[u32]>,
+    ) -> Result<Tensor> {
         let embedded = embedding(&self.embedding, ids, &self.device)?;
         let embedded = embedded.unsqueeze(0)?;
         let speaker = speaker_vector(&self.speaker, speaker_id, 64, &self.device)?;
-        let x = embedded.broadcast_add(&speaker)?;
+        let mut x = embedded.broadcast_add(&speaker)?;
+        if let (Some(table), Some(type_ids)) = (&self.type_embedding, type_ids) {
+            if type_ids.len() != ids.len() {
+                candle_core::bail!("type_ids: Länge {} statt {}", type_ids.len(), ids.len());
+            }
+            let types = embedding(table, type_ids, &self.device)?.unsqueeze(0)?;
+            x = x.broadcast_add(&types)?;
+        }
+        if let Some(focus) = &self.focus_zero {
+            x = x.broadcast_add(focus)?;
+        }
         let x = self.transformer.forward(&x)?;
         self.lin.forward(&x)
     }
@@ -72,13 +113,30 @@ impl Predictors {
         Ok(Self { duration, pitch })
     }
 
+    /// `true`, wenn ein Prädiktor Typ-Embeddings trägt (`v5_6_ru`).
+    pub(crate) fn needs_type_ids(&self) -> bool {
+        self.duration.has_type_embedding() || self.pitch.has_type_embedding()
+    }
+
     /// `[1, T]` rohe Log-Dauern.
-    pub(crate) fn durations(&self, ids: &[u32], speaker_id: u32) -> Result<Tensor> {
-        self.duration.forward(ids, speaker_id)?.squeeze(2)
+    pub(crate) fn durations(
+        &self,
+        ids: &[u32],
+        speaker_id: u32,
+        type_ids: Option<&[u32]>,
+    ) -> Result<Tensor> {
+        self.duration.forward(ids, speaker_id, type_ids)?.squeeze(2)
     }
 
     /// `[1, 1, T]` rohe Pitch-Werte (transponiert wie `JitOldPitchPredictor`).
-    pub(crate) fn pitch(&self, ids: &[u32], speaker_id: u32) -> Result<Tensor> {
-        self.pitch.forward(ids, speaker_id)?.transpose(1, 2)
+    pub(crate) fn pitch(
+        &self,
+        ids: &[u32],
+        speaker_id: u32,
+        type_ids: Option<&[u32]>,
+    ) -> Result<Tensor> {
+        self.pitch
+            .forward(ids, speaker_id, type_ids)?
+            .transpose(1, 2)
     }
 }

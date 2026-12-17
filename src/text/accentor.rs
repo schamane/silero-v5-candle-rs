@@ -20,9 +20,9 @@ const STOP_WORDS: [&str; 1] = ["то"];
 /// Anzahl der Zeilen in `ngrams.txt`. Das Akzentor-Paket legt sie fest, `config.json`
 /// enthält sie nicht.
 const NGRAM_COUNT: usize = 126_523;
-/// Anzahl der Zeilen in `exceptions.tsv`. Das Akzentor-Paket legt sie fest, `config.json`
-/// enthält sie nicht.
-const EXCEPTION_COUNT: usize = 16_969;
+/// Unterstützte Zeilenzahlen in `exceptions.tsv`: `v5_ru` (16.969) und
+/// `v5_6_ru` (19.660). Das Paket legt sie fest, `config.json` enthält sie nicht.
+const EXCEPTION_COUNTS: [usize; 2] = [16_969, 19_660];
 /// Embedding-Dimension des Akzentors, Form `embedding.weight` = `[NGRAM_COUNT, EMBEDDING_DIM]`.
 const EMBEDDING_DIM: usize = 16;
 
@@ -93,7 +93,7 @@ impl Accentor {
             Linear::load(&tensors, "yo_clf.4", 64, 128)?,
             Linear::load(&tensors, "yo_clf.6", 7, 64)?,
         ];
-        let mut exceptions = HashMap::with_capacity(EXCEPTION_COUNT);
+        let mut exceptions = HashMap::with_capacity(EXCEPTION_COUNTS[1]);
         let exceptions_path = dir.join("exceptions.tsv");
         let text = std::fs::read_to_string(&exceptions_path).map_err(io_at(exceptions_path))?;
         for (line_no, line) in text.lines().enumerate() {
@@ -126,10 +126,12 @@ impl Accentor {
                 )));
             }
         }
-        if exceptions.len() != EXCEPTION_COUNT {
+        if !EXCEPTION_COUNTS.contains(&exceptions.len()) {
             return Err(Error::model_msg(format!(
-                "exceptions.tsv: {} statt {EXCEPTION_COUNT} Einträge",
-                exceptions.len()
+                "exceptions.tsv: {} Einträge, erwartet {} oder {}",
+                exceptions.len(),
+                EXCEPTION_COUNTS[0],
+                EXCEPTION_COUNTS[1]
             )));
         }
         Ok(Self {

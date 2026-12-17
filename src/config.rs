@@ -84,7 +84,9 @@ pub(crate) struct Config {
     /// der größten Sprecher-ID abgeleitet; `v5_cis_ext` hat eine Lücke in den IDs.
     #[serde(default)]
     pub speaker_rows: Option<usize>,
-    /// Nur `v5_ru` hat Akzentor und Homograph-Löser. `v5_6_ru` wird nicht unterstützt.
+    /// `v5_ru` und `v5_6_ru` haben Akzentor und Homograph-Löser; die Prädiktoren
+    /// von `v5_6_ru` tragen zusätzlich Typ-/Fokus-Embeddings, die aus den Gewichten
+    /// erkannt werden.
     #[serde(default)]
     bert: Option<BertConfig>,
     #[serde(default)]
@@ -575,6 +577,17 @@ impl Config {
     /// Zeilen der Speaker-Embeddings.
     pub(crate) fn speaker_count(&self) -> usize {
         self.speaker_count
+    }
+
+    /// Symbolzeichen in ID-Reihenfolge (`id -> char`).
+    pub(crate) fn symbol_chars(&self) -> Vec<char> {
+        let mut chars = vec!['\0'; self.symbol_count];
+        for (&ch, &id) in &self.char_ids {
+            if let Some(slot) = chars.get_mut(id as usize) {
+                *slot = ch;
+            }
+        }
+        chars
     }
 
     /// Modellfamilie des Exports.

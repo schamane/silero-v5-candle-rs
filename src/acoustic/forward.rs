@@ -8,6 +8,7 @@ use super::hourglass::HourGlass;
 use super::predictors::Predictors;
 use super::transformer::{ForwardTransformer, embedding, speaker_vector};
 use crate::config::{Architecture, Config, MAX_POSITIONS};
+use crate::text::type_ids::type_ids_for_tokens;
 
 pub(crate) struct Tacotron {
     embedding: Tensor,
@@ -164,6 +165,7 @@ pub(crate) struct Acoustic {
     tacotron: Tacotron,
     pub predictors: Predictors,
     architecture: Architecture,
+    symbol_chars: Vec<char>,
 }
 
 #[cfg_attr(
@@ -202,6 +204,7 @@ impl Acoustic {
             tacotron,
             predictors,
             architecture,
+            symbol_chars: config.symbol_chars(),
         })
     }
 
@@ -209,7 +212,21 @@ impl Acoustic {
         if ids.len() > MAX_POSITIONS {
             candle_core::bail!("Sequenz zu lang: {} Symbole > {MAX_POSITIONS}", ids.len());
         }
-        let dur_raw = self.predictors.durations(ids, speaker_id)?;
+        let type_ids = if self.predictors.needs_type_ids() {
+            let mut tokens = Vec::with_capacity(ids.len());
+            for &id in ids {
+                let Some(ch) = self.symbol_chars.get(id as usize).copied() else {
+                    candle_core::bail!("unbekanntes Symbol {id} in der Sequenz");
+                };
+                tokens.push(ch);
+            }
+            Some(type_ids_for_tokens(&tokens))
+        } else {
+            None
+        };
+        let dur_raw = self
+            .predictors
+            .durations(ids, speaker_id, type_ids.as_deref())?;
         let dur = postprocess_durations(&dur_raw, 1.0, self.architecture)?;
         let frames = dur
             .iter()
@@ -217,7 +234,9 @@ impl Acoustic {
         if frames > MAX_POSITIONS {
             candle_core::bail!("Audio zu lang: {frames} Frames > {MAX_POSITIONS}");
         }
-        let pitch_raw = self.predictors.pitch(ids, speaker_id)?;
+        let pitch_raw = self
+            .predictors
+            .pitch(ids, speaker_id, type_ids.as_deref())?;
         let pitch = update_pitch(&pitch_raw)?;
         let out = self.tacotron.forward(ids, speaker_id, &pitch, &dur)?;
         Ok(AcousticOutput {

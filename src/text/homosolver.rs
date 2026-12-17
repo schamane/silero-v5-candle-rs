@@ -7,6 +7,7 @@ use std::path::Path;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::{Linear, Module, VarBuilder};
 use candle_transformers::models::bert::{BertModel, Config as BertCandleConfig, HiddenAct};
+use serde::Deserialize;
 
 use crate::config::{BertConfig, TokenizerConfig};
 use crate::error::{io_at, stage};
@@ -14,12 +15,23 @@ use crate::text::accentor::AccentOptions;
 use crate::text::bert_tokenizer::BertTokenizer;
 use crate::{Error, Result};
 
-/// Anzahl der Wörter in `homodict.json`. Das Homograph-Paket legt sie fest, `config.json`
-/// enthält sie nicht.
-const HOMODICT_WORD_COUNT: usize = 1924;
+/// Unterstützte Wortzahlen in `homodict.json`: `v5_ru` (1.924) und `v5_6_ru`
+/// (2.208). Das Paket legt sie fest, `config.json` enthält sie nicht.
+const HOMODICT_WORD_COUNTS: [usize; 2] = [1_924, 2_208];
+/// `v5_6_ru` nutzt zusätzlich die Kontextregeln aus `phrases.json`, gereinigte
+/// 300-Zeichen-Fenster und eine capitalisierte linke Kontextseite.
+const V5_6_HOMODICT_WORD_COUNT: usize = HOMODICT_WORD_COUNTS[1];
+/// Halbe Fensterbreite aus `HomoSolver.window_size = 300`.
+const CONTEXT_WINDOW_HALF: usize = 150;
 /// Breite der verborgenen Schicht `homo_clf.0`. Der Kopf nimmt `2 * hidden_size`
 /// Eingaben auf (Marker-Embedding und Wort-Mittel).
 const HOMO_HEAD_HIDDEN: usize = 256;
+
+#[derive(Debug, Clone, Deserialize)]
+struct PhraseVariant {
+    variant: String,
+    phrases: Vec<String>,
+}
 
 pub(crate) struct HomoSolver {
     bert: BertModel,
@@ -27,6 +39,7 @@ pub(crate) struct HomoSolver {
     head1: Linear,
     tokenizer: BertTokenizer,
     homodict: HashMap<String, Vec<String>>,
+    phrases: Option<HashMap<String, Vec<PhraseVariant>>>,
     device: Device,
     /// `hidden_size` des BERT-Modells; der Kopf nimmt `2 * hidden_size` Merkmale.
     hidden_size: usize,
@@ -38,8 +51,8 @@ impl HomoSolver {
     /// # Errors
     ///
     /// Gibt einen Fehler zurück, wenn eine Datei oder ein Gewicht fehlt, die BERT-
-    /// Konfiguration unbekannt ist oder das Wörterbuch nicht `HOMODICT_WORD_COUNT`
-    /// Wörter enthält.
+    /// Konfiguration unbekannt ist oder das Wörterbuch nicht eine der unterstützten
+    /// Wortzahlen enthält.
     pub(crate) fn load(
         dir: &Path,
         device: &Device,
@@ -90,10 +103,12 @@ impl HomoSolver {
         let dict_text = std::fs::read_to_string(&dict_path).map_err(io_at(dict_path))?;
         let mut homodict: HashMap<String, Vec<String>> =
             serde_json::from_str(&dict_text).map_err(|e| Error::model("homodict.json", e))?;
-        if homodict.len() != HOMODICT_WORD_COUNT {
+        if !HOMODICT_WORD_COUNTS.contains(&homodict.len()) {
             return Err(Error::model_msg(format!(
-                "homodict.json: {} statt {HOMODICT_WORD_COUNT} Wörter",
-                homodict.len()
+                "homodict.json: {} Wörter, erwartet {} oder {}",
+                homodict.len(),
+                HOMODICT_WORD_COUNTS[0],
+                HOMODICT_WORD_COUNTS[1]
             )));
         }
         // Der Index aus dem Modell zeigt in die sortierte Reihenfolge der Varianten.
@@ -101,6 +116,33 @@ impl HomoSolver {
         for variants in homodict.values_mut() {
             variants.sort();
         }
+        let phrases = if homodict.len() == V5_6_HOMODICT_WORD_COUNT {
+            let path = dir.join("phrases.json");
+            let text = std::fs::read_to_string(&path).map_err(io_at(path))?;
+            let mut phrases: HashMap<String, Vec<PhraseVariant>> =
+                serde_json::from_str(&text).map_err(|e| Error::model("phrases.json", e))?;
+            for variants in phrases.values_mut() {
+                for variant in variants.iter_mut() {
+                    if !variant.variant.contains('+') {
+                        return Err(Error::model_msg(format!(
+                            "phrases.json: Variante {:?} ohne '+'",
+                            variant.variant
+                        )));
+                    }
+                    for phrase in &mut variant.phrases {
+                        *phrase = phrase.to_lowercase();
+                    }
+                }
+            }
+            Some(
+                phrases
+                    .into_iter()
+                    .map(|(word, variants)| (word.to_lowercase(), variants))
+                    .collect(),
+            )
+        } else {
+            None
+        };
         let tokenizer = BertTokenizer::load(dir, tokenizer_config.clone(), bert_config.vocab_size)?;
         Ok(Self {
             bert,
@@ -108,6 +150,7 @@ impl HomoSolver {
             head1,
             tokenizer,
             homodict,
+            phrases,
             device: device.clone(),
             hidden_size: bert_config.hidden_size,
         })
@@ -128,23 +171,74 @@ impl HomoSolver {
             return Ok(sentence.to_vec());
         }
 
-        let (ids_batch, starts, ends) = self.batch(sentence, &matches)?;
-        let logits = self.forward(&ids_batch, &starts, &ends)?;
-        let probs = candle_nn::ops::sigmoid(&logits).map_err(stage("homosolver"))?;
-        let preds: Vec<u32> = values(&probs)?
-            .into_iter()
-            .map(|value| value.round_ties_even() as u32)
-            .collect();
+        enum Outcome {
+            Phrase(String),
+            Neural(usize),
+        }
+        let mut outcomes: Vec<(&Found, Outcome)> = Vec::new();
+        let mut ids_batch = Vec::new();
+        let mut starts = Vec::new();
+        let mut ends = Vec::new();
+        for found in &matches {
+            let key = found.word.iter().collect::<String>().to_lowercase();
+            let raw_mark = self
+                .phrases
+                .as_ref()
+                .map(|_| build_marked_v56(sentence, found));
+            if let Some(prediction) = raw_mark
+                .as_deref()
+                .and_then(|mark| self.phrase_prediction(&key, mark))
+            {
+                outcomes.push((found, Outcome::Phrase(prediction)));
+                continue;
+            }
+            if !self.homodict.contains_key(&key) {
+                continue;
+            }
+            let (ids, start, end) = self.encode_marked(sentence, found)?;
+            let index = ids_batch.len();
+            ids_batch.push(ids);
+            starts.push(start);
+            ends.push(end);
+            outcomes.push((found, Outcome::Neural(index)));
+        }
+        let predictions: Vec<u32> = if ids_batch.is_empty() {
+            Vec::new()
+        } else {
+            let logits = self.forward(&ids_batch, &starts, &ends)?;
+            let probs = candle_nn::ops::sigmoid(&logits).map_err(stage("homosolver"))?;
+            values(&probs)?
+                .into_iter()
+                .map(|value| value.round_ties_even() as u32)
+                .collect()
+        };
 
         let mut result = sentence.to_vec();
         let mut offset: i32 = 0;
-        for (found, pred) in matches.iter().zip(preds) {
-            let pred = self.context_override(sentence, found).unwrap_or(pred);
-            let start = found.start as i32 + offset;
-            let end = found.end as i32 + offset;
-            let Some(replacement) = self.variant_replacement(found, pred, options)? else {
+        for (found, outcome) in outcomes {
+            let replacement = match outcome {
+                Outcome::Phrase(variant) => self.variant_replacement(found, &variant, options)?,
+                Outcome::Neural(index) => {
+                    let Some(&pred) = predictions.get(index) else {
+                        continue;
+                    };
+                    let pred = self.context_override(sentence, found).unwrap_or(pred);
+                    let key = found.word.iter().collect::<String>().to_lowercase();
+                    let Some(variant) = self
+                        .homodict
+                        .get(&key)
+                        .and_then(|variants| variants.get(pred as usize))
+                    else {
+                        continue;
+                    };
+                    self.variant_replacement(found, variant, options)?
+                }
+            };
+            let Some(replacement) = replacement else {
                 continue;
             };
+            let start = found.start as i32 + offset;
+            let end = found.end as i32 + offset;
             offset = splice_replacement(&mut result, start, end, replacement, offset);
         }
         Ok(result)
@@ -214,7 +308,7 @@ impl HomoSolver {
     fn variant_replacement(
         &self,
         found: &Found,
-        pred: u32,
+        variant: &str,
         options: AccentOptions,
     ) -> Result<Option<Vec<char>>> {
         let AccentOptions {
@@ -222,14 +316,6 @@ impl HomoSolver {
             put_yo,
             stress_single_vowel,
         } = options;
-        let key = found.word.iter().collect::<String>().to_lowercase();
-        let Some(variant) = self
-            .homodict
-            .get(&key)
-            .and_then(|variants| variants.get(pred as usize))
-        else {
-            return Ok(None);
-        };
         let mut word_pred: Vec<char> = if put_yo {
             variant.chars().collect()
         } else {
@@ -271,26 +357,74 @@ impl HomoSolver {
         self.forward(&ids_batch, &starts, &ends).map(Some)
     }
 
+    fn marked_text(&self, sentence: &[char], found: &Found) -> String {
+        if self.phrases.is_some() {
+            build_marked_v56(sentence, found)
+        } else {
+            build_marked(sentence, found).into_iter().collect()
+        }
+    }
+
+    fn encode_marked(&self, sentence: &[char], found: &Found) -> Result<(Vec<u32>, usize, usize)> {
+        let mark = self.marked_text(sentence, found);
+        let ids = self.tokenizer.encode(&mark);
+        let start = ids
+            .iter()
+            .position(|id| *id == self.tokenizer.config().homo_start_id)
+            .ok_or_else(|| Error::model_msg("HOMO-Startmarker fehlt"))?;
+        let end = ids
+            .iter()
+            .position(|id| *id == self.tokenizer.config().homo_end_id)
+            .ok_or_else(|| Error::model_msg("HOMO-Endmarker fehlt"))?;
+        Ok((ids, start, end))
+    }
+
+    #[cfg(any(test, feature = "test-util"))]
     fn batch(&self, sentence: &[char], matches: &[Found]) -> Result<Batch> {
-        let mut ids_batch = Vec::new();
-        let mut starts = Vec::new();
-        let mut ends = Vec::new();
+        let mut ids_batch = Vec::with_capacity(matches.len());
+        let mut starts = Vec::with_capacity(matches.len());
+        let mut ends = Vec::with_capacity(matches.len());
         for found in matches {
-            let mark = build_marked(sentence, found);
-            let ids = self.tokenizer.encode(&mark.iter().collect::<String>());
-            let start = ids
-                .iter()
-                .position(|id| *id == self.tokenizer.config().homo_start_id)
-                .ok_or_else(|| Error::model_msg("HOMO-Startmarker fehlt"))?;
-            let end = ids
-                .iter()
-                .position(|id| *id == self.tokenizer.config().homo_end_id)
-                .ok_or_else(|| Error::model_msg("HOMO-Endmarker fehlt"))?;
+            let (ids, start, end) = self.encode_marked(sentence, found)?;
             ids_batch.push(ids);
             starts.push(start);
             ends.push(end);
         }
         Ok((ids_batch, starts, ends))
+    }
+
+    /// Wendet die integrierten Phrasenregeln (`phrases.json`) auf `raw_mark` an.
+    ///
+    /// Reihenfolge und Boundary-Prüfung entsprechen `HomoSolver._predict_with_pattern`:
+    /// Varianten und ihre Alternativen werden von links nach rechts versucht; vor und
+    /// nach der Phrase darf kein kyrillischer Buchstabe und kein Bindestrich stehen.
+    fn phrase_prediction(&self, word_lower: &str, raw_mark: &str) -> Option<String> {
+        let variants = self.phrases.as_ref()?.get(word_lower)?;
+        let text = raw_mark.to_lowercase();
+        for (start, _) in text.char_indices() {
+            if let Some(previous) = text[..start].chars().next_back()
+                && is_phrase_boundary_char(previous)
+            {
+                continue;
+            }
+            for variant in variants {
+                for phrase in &variant.phrases {
+                    if !text[start..].starts_with(phrase.as_str()) {
+                        continue;
+                    }
+                    let end = start + phrase.len();
+                    if text[end..]
+                        .chars()
+                        .next()
+                        .is_some_and(is_phrase_boundary_char)
+                    {
+                        continue;
+                    }
+                    return Some(variant.variant.clone());
+                }
+            }
+        }
+        None
     }
 
     /// `(?=.*[а-яё])[а-яё+]+` mit IGNORECASE als Zeichenschleife.
@@ -316,7 +450,12 @@ impl HomoSolver {
             }
             let word = sentence[start..end].to_vec();
             let key = word.iter().collect::<String>().to_lowercase();
-            if self.homodict.contains_key(&key) {
+            let in_homodict = self.homodict.contains_key(&key);
+            let in_phrases = self
+                .phrases
+                .as_ref()
+                .is_some_and(|phrases| phrases.contains_key(&key));
+            if in_homodict || in_phrases {
                 found.push(Found { start, end, word });
             }
         }
@@ -393,6 +532,7 @@ impl HomoSolver {
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 type Batch = (Vec<Vec<u32>>, Vec<usize>, Vec<usize>);
 
 struct Found {
@@ -524,6 +664,183 @@ fn build_marked(sentence: &[char], found: &Found) -> Vec<char> {
     mark.extend(" [/HOMO] ".chars());
     mark.extend_from_slice(&sentence[found.end..]);
     mark
+}
+
+/// `_find_and_tag_homos` für `v5_6_ru`: gereinigter 300-Zeichen-Kontext um das Wort.
+fn build_marked_v56(sentence: &[char], found: &Found) -> String {
+    let prefix: String = sentence[..found.start].iter().collect();
+    let suffix: String = sentence[found.end..].iter().collect();
+    let prefix = clean_context_text(&prefix, true);
+    let suffix = clean_context_text(&suffix, false);
+    let prefix: String = prefix
+        .chars()
+        .rev()
+        .take(CONTEXT_WINDOW_HALF)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let suffix: String = suffix.chars().take(CONTEXT_WINDOW_HALF).collect();
+    let word_lower = found.word.iter().collect::<String>().to_lowercase();
+    format!("{prefix} [HOMO] {word_lower} [/HOMO] {suffix}")
+        .trim()
+        .to_string()
+}
+
+fn is_phrase_boundary_char(ch: char) -> bool {
+    matches!(ch, 'а'..='я' | 'ё' | '-')
+}
+
+/// `HomoSolver._clean_text` für das Homograph-Kontextfenster.
+fn clean_context_text(text: &str, is_start: bool) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut filtered = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let keep = ch.is_ascii_alphanumeric()
+            || matches!(ch, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё')
+            || ch.is_whitespace()
+            || matches!(ch, '.' | '!' | '?' | ',' | '-');
+        if keep {
+            filtered.push(ch);
+        }
+    }
+    let collapsed = collapse_whitespace(&filtered);
+    let dashes = collapse_dashes(&collapsed);
+    let punct = collapse_repeated_punctuation(&dashes);
+    let commas = collapse_commas(&punct);
+    let tightened = remove_space_before_punctuation(&commas);
+    let punct = collapse_repeated_punctuation(&tightened);
+    let commas = collapse_commas(&punct);
+    let spaced = add_space_after_punctuation(&commas);
+    let cleaned = collapse_whitespace(&spaced);
+    let cleaned = cleaned.trim();
+    if is_start {
+        let stripped = cleaned.trim_start_matches([' ', '.', ',', '!', '?', '-']);
+        let mut chars = stripped.chars();
+        let Some(first) = chars.next() else {
+            return String::new();
+        };
+        let mut out = first.to_uppercase().collect::<String>();
+        out.push_str(&chars.as_str().to_lowercase());
+        out
+    } else {
+        let mut chars = cleaned.chars();
+        let Some(first) = chars.next() else {
+            return String::new();
+        };
+        let mut out = String::with_capacity(cleaned.len() + 1);
+        out.push(first);
+        out.push_str(&chars.as_str().to_lowercase());
+        if !out.ends_with('.') && !out.ends_with('!') && !out.ends_with('?') {
+            out.push('.');
+        }
+        out
+    }
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_whitespace = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            if !in_whitespace {
+                out.push(' ');
+                in_whitespace = true;
+            }
+        } else {
+            out.push(ch);
+            in_whitespace = false;
+        }
+    }
+    out
+}
+
+fn collapse_dashes(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '-' {
+            let start = index;
+            while index < chars.len() && chars[index] == '-' {
+                index += 1;
+            }
+            if index - start >= 2 {
+                out.push_str(" - ");
+            } else {
+                out.push('-');
+            }
+        } else {
+            out.push(chars[index]);
+            index += 1;
+        }
+    }
+    out
+}
+
+fn collapse_repeated_punctuation(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        out.push(ch);
+        if matches!(ch, '.' | '!' | '?') {
+            while index + 1 < chars.len() && chars[index + 1] == ch {
+                index += 1;
+            }
+        }
+        index += 1;
+    }
+    out
+}
+
+fn collapse_commas(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut previous_comma = false;
+    for ch in text.chars() {
+        if ch == ',' {
+            if !previous_comma {
+                out.push(',');
+            }
+            previous_comma = true;
+        } else {
+            out.push(ch);
+            previous_comma = false;
+        }
+    }
+    out
+}
+
+fn remove_space_before_punctuation(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if matches!(ch, '.' | ',' | '!' | '?') {
+            while out.ends_with(' ') {
+                out.pop();
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn add_space_after_punctuation(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + chars.len() / 8);
+    for (index, &ch) in chars.iter().enumerate() {
+        out.push(ch);
+        if matches!(ch, '.' | ',' | '!' | '?')
+            && chars
+                .get(index + 1)
+                .is_some_and(|next| !next.is_whitespace())
+        {
+            out.push(' ');
+        }
+    }
+    out
 }
 
 fn is_pattern_char(ch: char) -> bool {
@@ -691,6 +1008,27 @@ mod tests {
             message.contains("амокк"),
             "Meldung nennt die Variante: {message}"
         );
+    }
+
+    #[test]
+    fn v5_6_context_cleaning_matches_python() {
+        for (text, is_start, expected) in [
+            ("привет, как ", true, "Привет, как"),
+            (
+                " замечательный день, и мы идём!!  в  парк...",
+                false,
+                "замечательный день, и мы идём! в парк.",
+            ),
+            ("...!!?? ,, -- привет", true, "Привет"),
+            ("конец", false, "конец."),
+            ("", true, ""),
+        ] {
+            assert_eq!(
+                clean_context_text(text, is_start),
+                expected,
+                "{text:?} is_start={is_start}"
+            );
+        }
     }
 
     #[test]
