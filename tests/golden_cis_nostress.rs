@@ -43,7 +43,7 @@ fn load_model(device: &Device) -> Option<Silero> {
         ));
         return None;
     }
-    Some(Silero::load_with_device(&dir, device).expect("Nostress-Modell lädt"))
+    Some(Silero::load_reference_with_device(&dir, device).expect("Nostress-Modell lädt"))
 }
 
 fn golden(path: &Path) -> HashMap<String, Tensor> {

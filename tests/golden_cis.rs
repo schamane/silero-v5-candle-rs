@@ -114,7 +114,7 @@ fn ukrainian_golden_matches_python() {
             "ukrainian_golden_matches_python: Gerät {}",
             device_name(&device)
         );
-        let model = Silero::load_with_device(&dir, &device).expect("CIS-Modell lädt");
+        let model = Silero::load_reference_with_device(&dir, &device).expect("CIS-Modell lädt");
         check(&model, &golden_path);
     }
 }

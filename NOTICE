@@ -32,6 +32,9 @@ The following parts are ports or adaptations of upstream code:
   https://github.com/snakers4/silero-stress
   MIT, Copyright (c) 2020-present Silero Team.
   License text: legal/MIT-silero-stress.txt.
+- src/text/accentor_simple.rs and scripts/export_simple_accentor.py (optional
+  SimpleAccentor vocabularies): silero-stress, MIT, Copyright (c) 2020-present
+  Silero Team. License text: legal/MIT-silero-stress.txt.
 - scripts/export_*.py: exporters written for this project; they read the
   upstream TorchScript packages listed below.
 

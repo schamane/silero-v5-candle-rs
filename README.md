@@ -279,14 +279,34 @@ same sentence without clitic marks.
 #### Other CIS voices
 
 The CIS exports contain voices for other languages, such as aze_gamat,
-hye_zara, kat_vika, kaz_zhadyra, tat_albina, uzb_anora and xal_delghir. They
-have no accentor; put `+` before every stressed vowel. Packages with `ext_alph`
-also accept input in the extended Latin/script table for `aze`, `hye`, `kat`
-and `uzb`; the language is derived from the voice prefix (`aze_gamat` -> `aze`)
-and the conversion runs after lower-casing and before symbol filtering. The
-upstream tables contain unreachable multi-character keys, which the exporter
-drops. The WASM `prepare` gate still restricts accentor-bearing packages to the
-accentor language, so use the native API/CLI for these voices.
+hye_zara, kat_vika, kaz_zhadyra, tat_albina, uzb_anora and xal_delghir. Without
+optional vocabulary files, put `+` before every stressed vowel. Packages with
+`ext_alph` also accept input in the extended Latin/script table for `aze`,
+`hye`, `kat` and `uzb`; the language is derived from the voice prefix
+(`aze_gamat` -> `aze`) and the conversion runs after lower-casing and before
+symbol filtering. The upstream tables contain unreachable multi-character keys,
+which the exporter drops. The WASM `prepare` gate still restricts
+accentor-bearing packages to the accentor language, so use the native API/CLI
+for these voices.
+
+Optional `vocab-<lang>.tsv` files bring the MIT `silero-stress` SimpleAccentor
+vocabularies (`word<TAB>position`, 0-based character index of the stressed
+vowel) for `aze`, `uzb`, `bak`, `bel`, `chv`, `erz`, `hye`, `kat`, `kaz`, `kbd`,
+`kir`, `kjh`, `mdf`, `sah`, `tat`, `tgk`, `udm` and `xal` (plus the
+`aze_lat`/`aze_cyr` and `uzb_lat`/`uzb_cyr` script variants). Generate them into
+a CIS model directory with:
+
+```sh
+uv run scripts/export_simple_accentor.py models/silero-v5-cis-base-nostress
+```
+
+`Silero::load` discovers these files automatically and applies them before
+`ext_alph`/normalization for matching voice prefixes; explicit `+` wins, and
+`load_reference*` skips them so the Python goldens stay unchanged. Unknown
+words follow the upstream per-language OOV rules (single vowel, `kat`/`bel`
+exceptions, otherwise the last vowel). The files are optional and not
+distributed with the repository; `has_accentor_for(voice)` reports the active
+language support.
 
 ```sh
 cargo run --release --bin silero -- \
@@ -473,6 +493,7 @@ cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder,
 cargo test --release --test mykyta_lengths         # short/long bounds and chunk-boundary determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences
 cargo test --release --test accent_dictionary      # optional stress_dict.tsv + accent_text
+cargo test --release --test accentor_simple        # optional CIS vocab-<lang>.tsv accentors
 cargo test --release --test accentor_uk_dictionary # v5 UK dictionary, hyphen lookup, normalization, warnings, stress options
 cargo test --release --test mykyta_source_accent    # source-level mykyta accent_text
 cargo test --release --test parallel               # synthesize_chunks vs synthesize_text, bit-identical

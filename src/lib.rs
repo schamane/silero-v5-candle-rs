@@ -32,6 +32,7 @@ use acoustic::tacotron2::Tacotron2;
 use config::{Architecture, Config, StressConfig};
 use error::{io_at, stage};
 use text::accentor::{AccentOptions, Accentor};
+use text::accentor_simple::SimpleAccentor;
 use text::homosolver::HomoSolver;
 use text::markup::{Markup, MarkupConditions, focus_mask, parse_markup};
 #[cfg(not(feature = "test-util"))]
@@ -412,6 +413,8 @@ pub struct Silero {
     acoustic: AcousticModel,
     /// `None` bei `v5_cis_ext`: der Aufrufer setzt die Betonung mit `+`.
     stress: Option<StressModel>,
+    /// Optionale `vocab-<lang>.tsv`-Akzentoren für weitere CIS-Stimmen.
+    simple_accentor: Option<SimpleAccentor>,
     /// Optionen für den ukrainischen Akzentor; `Default` entspricht den Goldens.
     stress_options: StressOptions,
     vocoder: VocoderModel,
@@ -449,6 +452,7 @@ fn assemble(
         voices,
         acoustic,
         stress,
+        simple_accentor: None,
         stress_options: StressOptions::default(),
         vocoder,
         device: device.clone(),
@@ -794,7 +798,17 @@ impl Silero {
                 Architecture::V4Ua | Architecture::V5 | Architecture::MykytaV2 => None,
             },
         };
-        Ok(assemble(config, acoustic, stress, vocoder, device))
+        let simple_accentor = if with_dictionary
+            && config.architecture() == Architecture::V5
+            && !matches!(config.stress(), StressConfig::Ru { .. })
+        {
+            SimpleAccentor::load_optional(dir)?
+        } else {
+            None
+        };
+        let mut model = assemble(config, acoustic, stress, vocoder, device);
+        model.simple_accentor = simple_accentor;
+        Ok(model)
     }
 
     #[must_use]
@@ -833,7 +847,15 @@ impl Silero {
                 .collect();
             prepare_text_input_lang(&self.config, &accented, lang)
         } else {
-            prepare_text_input_lang(&self.config, text, lang)
+            let accented = voice.and_then(|voice| {
+                self.simple_accentor
+                    .as_ref()
+                    .and_then(|accentor| accentor.accent(text, voice))
+            });
+            match accented {
+                Some(accented) => prepare_text_input_lang(&self.config, &accented, lang),
+                None => prepare_text_input_lang(&self.config, text, lang),
+            }
         }
     }
 
@@ -863,11 +885,11 @@ impl Silero {
     }
 
     /// `true`, wenn das Modell Stress selbst setzt (`v5_ru`, `v5_cis_base_nostress`,
-    /// optional `v5_cis_ext`) oder ein ukrainisches Stresswörterbuch für `v4_ua`/
-    /// `mykyta_v2` geladen ist.
+    /// optional `v5_cis_ext`, optionale einfache CIS-Vokabulare) oder ein
+    /// ukrainisches Stresswörterbuch für `v4_ua`/`mykyta_v2` geladen ist.
     #[must_use]
     pub fn has_accentor(&self) -> bool {
-        self.stress.is_some()
+        self.stress.is_some() || self.simple_accentor.is_some()
     }
 
     /// Hinweise für ukrainischen Eingabetext, etwa russische Buchstaben,
@@ -885,7 +907,8 @@ impl Silero {
 
     /// `true`, wenn der Akzentor für die Sprache dieser Stimme gilt. Ein
     /// ukrainischer Akzentor im CIS-Paket betrifft nur `ukr_*`-Stimmen; ein
-    /// Stresswörterbuch für `v4_ua`/`mykyta_v2` gilt für alle Stimmen des Pakets.
+    /// Stresswörterbuch für `v4_ua`/`mykyta_v2` gilt für alle Stimmen des Pakets;
+    /// optionale `vocab-<lang>.tsv`-Akzentoren gelten für ihre Sprachpräfixe.
     /// Unbekannte Stimmen liefern immer `false`.
     #[must_use]
     pub fn has_accentor_for(&self, voice: &str) -> bool {
@@ -894,8 +917,17 @@ impl Silero {
         }
         match &self.stress {
             Some(StressModel::Ru { .. } | StressModel::Dictionary(_)) => true,
-            Some(StressModel::Uk(_)) => self.config.accentor_matches(voice),
-            None => false,
+            Some(StressModel::Uk(_)) => {
+                self.config.accentor_matches(voice)
+                    || self
+                        .simple_accentor
+                        .as_ref()
+                        .is_some_and(|accentor| accentor.supports_voice(voice))
+            }
+            None => self
+                .simple_accentor
+                .as_ref()
+                .is_some_and(|accentor| accentor.supports_voice(voice)),
         }
     }
 
@@ -913,9 +945,9 @@ impl Silero {
             .is_ok()
     }
 
-    /// Betont einen Chunk ohne Synthese: Homograph-Löser, Ausnahmen und optionales
-    /// `stress_dict.tsv` aus dem Modellverzeichnis, danach der Akzentor. Die Stimme
-    /// entscheidet nur, ob ein paketgebundener ukrainischer Akzentor läuft.
+    /// Betont einen Chunk ohne Synthese: Homograph-Löser, Ausnahmen, optionales
+    /// `stress_dict.tsv` sowie optionale `vocab-<lang>.tsv`-Akzentoren, danach der
+    /// paketgebundene Akzentor. Die Stimme wählt den passenden Akzentor.
     ///
     /// Die Ausgabe setzt `+` vor den betonten Vokal (`он+а`, `он+и`) und ersetzt `е`
     /// durch `ё`, wo das Modell es setzt. Bei `v4_ua` und `mykyta_v2` läuft das

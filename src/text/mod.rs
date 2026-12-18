@@ -1,4 +1,5 @@
 pub(crate) mod accentor;
+pub(crate) mod accentor_simple;
 pub(crate) mod accentor_uk;
 pub(crate) mod bert_tokenizer;
 mod homographs_uk;
