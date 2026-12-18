@@ -8,6 +8,7 @@
 
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::text::normalize::split_chunks_with_cut;
 use crate::text::type_ids::{build_type_ids, place_tokens, sentence_spans_and_types};
 
 /// Zeichen, die trotz Fokusmaske keinen Fokuswert bekommen.
@@ -72,6 +73,27 @@ pub(crate) fn parse_markup(text: &str) -> Result<Markup> {
         has_focus,
         emphasis_groups,
     })
+}
+
+/// Zerlegt Text in Chunks, ohne eine `*wort*`- oder `**wort**`-Gruppe zu
+/// zerteilen. Die `v5_6`-Markup-Gruppen enthalten keine Leerzeichen; nur der
+/// Notfall-Schnitt bei `limit` kann daher mitten in einer Gruppe liegen.
+pub(crate) fn split_chunks_markup(text: &str, limit: usize) -> Vec<String> {
+    split_chunks_with_cut(text, limit, avoid_star_cut)
+}
+
+/// Verschiebt einen Schnitt aus einer Stern-Gruppe heraus: an den Gruppenanfang,
+/// oder bei einer Gruppe am Textanfang hinter ihr Ende.
+fn avoid_star_cut(chars: &[char], cut: usize) -> usize {
+    if cut == 0 || cut >= chars.len() {
+        return cut;
+    }
+    for (start, end, _) in star_groups(chars) {
+        if start < cut && cut < end {
+            return if start > 0 { start } else { end };
+        }
+    }
+    cut
 }
 
 /// Findet nicht überlappende `\*\*([^*\s]+)\*\*`-Gruppen als Zeichenbereiche
@@ -329,6 +351,30 @@ mod tests {
         assert!(!plain.has_focus);
         assert!(plain.emphasis_groups.is_empty());
         assert_eq!(plain.clear, "привет мир");
+    }
+
+    #[test]
+    fn chunking_keeps_markup_groups_intact() {
+        for (marker, word) in [("*", "слово"), ("**", "слово")] {
+            let text = format!("{}{marker}{word}{marker} мир", "а".repeat(396));
+            let chunks = split_chunks_markup(&text, 400);
+            assert!(
+                chunks.len() >= 2,
+                "{marker}: langer Text muss geteilt werden"
+            );
+            for chunk in &chunks {
+                parse_markup(chunk).expect("jeder Chunk hält das Markup gültig");
+            }
+            let group = format!("{marker}{word}{marker}");
+            assert_eq!(
+                chunks
+                    .iter()
+                    .filter(|chunk| chunk.contains(group.as_str()))
+                    .count(),
+                1,
+                "{marker}: die Markup-Gruppe bleibt in genau einem Chunk"
+            );
+        }
     }
 
     #[test]

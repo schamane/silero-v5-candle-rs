@@ -103,12 +103,14 @@ pauses, no `speaker="random"`; `v5_6_ru` additionally accepts `*word*` focus and
 marks emphasis. Emphasis shifts the sentence's utterance-type IDs in the duration
 predictor by 6; the pitch predictor keeps the base types because its table has six
 rows. Malformed `**` markup fails with `Error::Input` (`invalid emphasis markup`).
-The markup is parsed before text normalization: `**слово**` becomes `*слово*`,
-all stars are removed from the model text, and the focus mask is reconstructed
-from the accentor output on the star-free text. Multi-sentence focus follows the
-TorchScript package's per-sentence pitch window and neighbour-window duration
-refinement. Other packages keep the previous behavior and drop `*` as an
-unsupported character.
+ The markup is parsed before text normalization: `**слово**` becomes `*слово*`,
+ all stars are removed from the model text, and the focus mask is reconstructed
+ from the accentor output on the star-free text. Long text is chunked without
+ cutting inside a `*слово*` or `**слово**` group, so the markup stays valid at
+ every chunk boundary. Multi-sentence focus follows the
+ TorchScript package's per-sentence pitch window and neighbour-window duration
+ refinement. Other packages keep the previous behavior and drop `*` as an
+ unsupported character.
 
 ### Optional stress dictionary
 

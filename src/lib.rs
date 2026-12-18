@@ -1051,9 +1051,15 @@ impl Silero {
     }
 
     /// Zerlegt `text` und bereitet jeden Chunk einmal vor; Chunks ohne sprechbare
-    /// Zeichen entfallen.
+    /// Zeichen entfallen. Bei `v5_6` bleibt eine Fokus-/Emphase-Gruppe in einem
+    /// Chunk, damit das Markup nicht am Chunk-Rand zerteilt wird.
     fn prepared_chunks(&self, text: &str, voice: Option<&str>) -> Result<Vec<SynthesisInput>> {
-        split_chunks(text, CHUNK_LIMIT)
+        let chunks = if self.supports_focus() {
+            text::markup::split_chunks_markup(text, CHUNK_LIMIT)
+        } else {
+            split_chunks(text, CHUNK_LIMIT)
+        };
+        chunks
             .iter()
             .map(|chunk| self.prepare_synthesis(chunk, voice))
             .collect::<Result<Vec<_>>>()

@@ -347,6 +347,15 @@ fn collapse_carets(text: &str) -> String {
 /// spiegelt sie für die Goldens.
 #[must_use]
 pub fn split_chunks(text: &str, limit: usize) -> Vec<String> {
+    split_chunks_with_cut(text, limit, |_, cut| cut)
+}
+
+/// Wie [`split_chunks`], aber `adjust` darf einen Schnitt verschieben, etwa um
+/// eine `v5_6`-Fokusgruppe nicht zu zerteilen.
+pub(crate) fn split_chunks_with_cut<F>(text: &str, limit: usize, adjust: F) -> Vec<String>
+where
+    F: Fn(&[char], usize) -> usize,
+{
     let limit = limit.max(3);
     let mut chunks = Vec::new();
     for sentence in split_sentences(text) {
@@ -363,6 +372,7 @@ pub fn split_chunks(text: &str, limit: usize) -> Vec<String> {
             if cut < limit / 3 {
                 cut = limit;
             }
+            cut = adjust(rest, cut).clamp(1, rest.len());
             let head: String = rest[..cut].iter().collect();
             let head = head.trim();
             if !head.is_empty() {
