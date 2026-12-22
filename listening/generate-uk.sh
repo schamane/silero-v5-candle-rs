@@ -28,7 +28,7 @@ mkdir -p "$out/voices" "$out/stress" "$out/control" "$out/v4"
 s1_plain='Я люблю носити воду.'
 s1_stress='Я любл+ю нос+ити в+оду.'
 s2_plain="Його ім'я знають далеко за межами країни."
-s2_stress="Йог+о ім'+я зн+ають дал+еко за м+ежами країн+и."
+s2_stress="Йог+о ім'+я зн+ають дал+еко за м+ежами кра+їни."
 # Segment test: Ukrainian ї, ґ and і survive text preparation.
 s3_plain='Їжак живе під ґанком.'
 
