@@ -97,7 +97,9 @@ die Ausgabe auf `mel_lengths * 600` Samples.
 6. Zeichen auf IDs abbilden
 
 Kein `|`-Präfix (anders als v5/v4), keine Transliteration, kein Akzentor. Der
-`+`-Stressmarker bleibt im Alphabet. Texte über 140 Zeichen warnen nur.
+`+`-Stressmarker bleibt im Alphabet. `synthesize_text` teilt in 100-Zeichen-
+Chunks; ein einzelner `synthesize`-Chunk bleibt ungeteilt und meldet am
+1000-Frame-Limit einen Fehler statt still zu kürzen.
 
 ### Akustik (Tacotron2)
 
@@ -145,7 +147,7 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
    Vocoder-Name `hifigan_v2_48k`; v5-ISTFT-Felder (`n_fft`, `hop`, `win`)
    dürfen 0 sein; `sequence` ohne `|`, mit `~` am Ende.
 2. **Textfrontend**: eigener Pfad in `prepare_text_input`; Symbole 46,
-   `.`-Ergänzung, `~`-Suffix, 140-Zeichen-Warnung (oder Fehler).
+   `.`-Ergänzung, `~`-Suffix, 100-Zeichen-Chunkgrenze für `synthesize_text`.
 3. **Tacotron2**: neues Modul `src/acoustic/tacotron2.rs`; LSTM/LSTMCell aus
    `candle_nn`; BatchNorm-Inferenz aus running stats; Attention; autoregressive
    Decoder-Schleife; Postnet.

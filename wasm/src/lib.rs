@@ -6,8 +6,11 @@
 //! The model is loaded from byte buffers and synthesizes one chunk per call, so a
 //! worker can yield between chunks and stop without tearing down the model.
 
-use silero_v5_candle::{Silero, split_chunks};
+use silero_v5_candle::{Error, Silero, split_chunks};
 use wasm_bindgen::prelude::*;
+
+/// Muss zur `MYKYTA_CHUNK_LIMIT` im Hauptcrate passen (100 Codepoints).
+const MYKYTA_CHUNK_LIMIT: usize = 100;
 
 #[wasm_bindgen]
 pub struct UkSilero {
@@ -15,6 +18,7 @@ pub struct UkSilero {
     chunks: Vec<String>,
     chunk_index: usize,
     voice: String,
+    chunk_limit: Option<usize>,
 }
 
 #[wasm_bindgen]
@@ -93,7 +97,7 @@ impl UkSilero {
     pub fn load_v2(config_json: String, acoustic: Vec<u8>) -> Result<UkSilero, JsValue> {
         let model = Silero::load_mykyta_v2_from_parts(&config_json, acoustic)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        Ok(Self::from_model(model))
+        Ok(Self::from_model_with_limit(model, Some(MYKYTA_CHUNK_LIMIT)))
     }
 
     /// Loads a `mykyta_v2` export and attaches the optional Ukrainian
@@ -109,15 +113,20 @@ impl UkSilero {
             .map_err(|error| JsValue::from_str(&error.to_string()))?
             .with_ukrainian_dictionary(&dictionary)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        Ok(Self::from_model(model))
+        Ok(Self::from_model_with_limit(model, Some(MYKYTA_CHUNK_LIMIT)))
     }
 
     fn from_model(model: Silero) -> Self {
+        Self::from_model_with_limit(model, None)
+    }
+
+    fn from_model_with_limit(model: Silero, chunk_limit: Option<usize>) -> Self {
         Self {
             model,
             chunks: Vec::new(),
             chunk_index: 0,
             voice: String::new(),
+            chunk_limit,
         }
     }
 
@@ -162,23 +171,44 @@ impl UkSilero {
             )));
         }
         self.voice = voice.to_string();
-        self.chunks = split_chunks(text, limit.max(3));
+        self.chunks = split_chunks(text, effective_limit(limit, self.chunk_limit));
         self.chunk_index = 0;
         Ok(self.chunks.len())
     }
 
-    /// Synthesizes the next chunk. `None` means the text is finished.
+    /// Synthesizes the next chunk with speakable text. `None` means the text is finished.
     #[wasm_bindgen]
     pub fn next_chunk(&mut self) -> Result<Option<Vec<f32>>, JsValue> {
-        let index = self.chunk_index;
-        if index >= self.chunks.len() {
-            return Ok(None);
+        while self.chunk_index < self.chunks.len() {
+            let index = self.chunk_index;
+            self.chunk_index += 1;
+            match self.model.synthesize(&self.chunks[index], &self.voice) {
+                Ok(samples) => return Ok(Some(samples)),
+                Err(Error::Input(message)) if message == "text is empty" => continue,
+                Err(error) => return Err(JsValue::from_str(&error.to_string())),
+            }
         }
-        self.chunk_index += 1;
-        let samples = self
-            .model
-            .synthesize(&self.chunks[index], &self.voice)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        Ok(Some(samples))
+        Ok(None)
+    }
+}
+
+fn effective_limit(limit: usize, cap: Option<usize>) -> usize {
+    match cap {
+        Some(cap) => limit.min(cap),
+        None => limit,
+    }
+    .max(3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MYKYTA_CHUNK_LIMIT, effective_limit};
+
+    #[test]
+    fn mykyta_limit_caps_caller_limits() {
+        assert_eq!(effective_limit(400, Some(MYKYTA_CHUNK_LIMIT)), 100);
+        assert_eq!(effective_limit(50, Some(MYKYTA_CHUNK_LIMIT)), 50);
+        assert_eq!(effective_limit(0, Some(MYKYTA_CHUNK_LIMIT)), 3);
+        assert_eq!(effective_limit(400, None), 400);
     }
 }

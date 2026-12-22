@@ -5,6 +5,7 @@
 //! Indizes wie in Pythons Codepoint-Strings bleiben.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use crate::config::{Architecture, Config};
 
@@ -44,21 +45,11 @@ pub(crate) fn prepare_text_input_lang(
     // Kleinschreibung und Zeichenersetzung wirken zeichenweise. Bei Paketen mit
     // `ext_alph` muss die Umschreibung sehen, ob ein Buchstabe außerhalb des
     // Sprachalphabets liegt; deshalb erst normalisieren, dann umschreiben, dann filtern.
-    let map_lower = |lower: char| match lower {
-        // RU kennt `–`; CIS nur `—`. Beide Pakete haben keinen Platz für
-        // das jeweils andere Zeichen, also auf das vorhandene abbilden.
-        '\u{2014}' if allowed.contains(&'\u{2013}') => '\u{2013}', // — -> –
-        '\u{2013}' if allowed.contains(&'\u{2014}') => '\u{2014}', // – -> —
-        '\u{2011}' => '-',                                         // ‑ -> -
-        // Typografische Apostrophe; CIS hat `'` im Alphabet.
-        '\u{2018}' | '\u{2019}' | '\u{02BC}' if allowed.contains(&'\'') => '\'',
-        other => other,
-    };
     let filtered: String = if config.has_ext_alph() {
         let mut lowered = String::with_capacity(text.len());
         for ch in text.chars() {
             for lower in ch.to_lowercase() {
-                lowered.push(map_lower(lower));
+                lowered.push(map_v5_lower(lower, allowed));
             }
         }
         let converted = config.convert_ext_alph(&lowered, lang);
@@ -70,7 +61,7 @@ pub(crate) fn prepare_text_input_lang(
         let mut filtered = String::with_capacity(text.len());
         for ch in text.chars() {
             for lower in ch.to_lowercase() {
-                let lower = map_lower(lower);
+                let lower = map_v5_lower(lower, allowed);
                 if allowed.contains(&lower) {
                     filtered.push(lower);
                 }
@@ -91,6 +82,109 @@ pub(crate) fn prepare_text_input_lang(
         sentence,
         clean,
         has_text,
+    }
+}
+
+/// Wie [`prepare_text_input_lang`] für v5, aber `*` toggelt den Fokus und bleibt
+/// nicht im Text. Liefert je Zeichen von `prepared.sentence` ein Fokus-Flag.
+///
+/// Die Normalisierung läuft in derselben Reihenfolge wie ohne Markup, sodass
+/// die Flags auch nach `—`-Abbildung, `^`-Syntax und Zeichenfilter auf die
+/// richtigen Sequenztoken zeigen.
+pub(crate) fn prepare_marked_text_input(
+    config: &Config,
+    marked: &str,
+    lang: Option<&str>,
+) -> (PreparedText, Vec<bool>) {
+    debug_assert_eq!(
+        config.architecture(),
+        Architecture::V5,
+        "Fokus-Markup wird nur für v5-Pakete vorbereitet"
+    );
+    let allowed = config.allowed_chars();
+    let marked_chars: Vec<char> = marked.chars().collect();
+    let word_focus = star_focus_flags(&marked_chars);
+    let mut pairs: Vec<(char, bool)> = Vec::with_capacity(marked_chars.len());
+    for (index, &ch) in marked_chars.iter().enumerate() {
+        if ch == '*' {
+            continue;
+        }
+        let focus = word_focus.get(index).copied().unwrap_or(false);
+        for lower in ch.to_lowercase() {
+            pairs.push((map_v5_lower(lower, allowed), focus));
+        }
+    }
+    if config.has_ext_alph() {
+        let outside = pairs
+            .iter()
+            .any(|(ch, _)| ch.is_alphabetic() && !config.is_in_alphabet(*ch));
+        if outside {
+            let mut converted = Vec::with_capacity(pairs.len());
+            for (ch, flag) in pairs {
+                match config.ext_alph_char(ch, lang) {
+                    Some(target) => converted.extend(target.chars().map(|ch| (ch, flag))),
+                    None => converted.push((ch, flag)),
+                }
+            }
+            pairs = converted;
+        }
+    }
+    pairs.retain(|(ch, _)| allowed.contains(ch));
+    let cleaned = clean_star_text_pairs(pairs);
+    let sentence: Vec<char> = cleaned.iter().map(|(ch, _)| *ch).collect();
+    let flags: Vec<bool> = cleaned.iter().map(|(_, flag)| *flag).collect();
+    let clean: Vec<char> = sentence
+        .iter()
+        .copied()
+        .filter(|ch| matches!(ch, 'а'..='я' | '-' | ' '))
+        .collect();
+    let has_text = sentence.iter().any(|ch| ch.is_alphabetic());
+    (
+        PreparedText {
+            sentence,
+            clean,
+            has_text,
+        },
+        flags,
+    )
+}
+
+/// Fokus-Flags je Zeichen: Ein Stern wirkt nur auf sein eigenes
+/// Leerzeichen-getrenntes Wort (Python: `focus_words`), nicht auf den Rest.
+fn star_focus_flags(chars: &[char]) -> Vec<bool> {
+    let mut flags = vec![false; chars.len()];
+    let mut start = 0;
+    while start < chars.len() {
+        while start < chars.len() && chars[start].is_whitespace() {
+            start += 1;
+        }
+        let mut end = start;
+        while end < chars.len() && !chars[end].is_whitespace() {
+            end += 1;
+        }
+        if chars[start..end].contains(&'*') {
+            for (index, &ch) in chars.iter().enumerate().take(end).skip(start) {
+                if ch != '*' {
+                    flags[index] = true;
+                }
+            }
+        }
+        start = end;
+    }
+    flags
+}
+
+/// Kleinschreibung und Zeichenersetzung des v5-Frontends.
+fn map_v5_lower(lower: char, allowed: &HashSet<char>) -> char {
+    match lower {
+        // RU kennt `–`; CIS nur `—`. Beide Pakete haben keinen Platz für
+        // das jeweils andere Zeichen, also auf das vorhandene abbilden.
+        '\u{2014}' if allowed.contains(&'\u{2013}') => '\u{2013}', // — -> –
+        '\u{2013}' if allowed.contains(&'\u{2014}') => '\u{2014}', // – -> —
+        '\u{2011}' => '-',                                         // ‑ -> -
+        // Typografische Apostrophe; CIS hat `'` im Alphabet.
+        '\u{2018}' | '\u{2019}' | '\u{02BC}' if allowed.contains(&'\'') => '\'',
+        other => other,
     }
 }
 
@@ -307,6 +401,73 @@ pub(crate) fn clean_star_text(text: &str) -> Vec<char> {
         trimmed = rest;
     }
     trimmed.trim().chars().collect()
+}
+
+/// Wie [`clean_star_text`], trägt aber ein Fokus-Flag je Zeichen mit.
+fn clean_star_text_pairs(chars: Vec<(char, bool)>) -> Vec<(char, bool)> {
+    let mut work = Vec::with_capacity(chars.len() + 1);
+    for (ch, flag) in chars {
+        if ch == '^' {
+            work.push((' ', flag));
+            work.push(('^', flag));
+        } else {
+            work.push((ch, flag));
+        }
+    }
+    let mut collapsed = Vec::with_capacity(work.len());
+    let mut space = false;
+    for (ch, flag) in work {
+        if ch.is_whitespace() {
+            if !space {
+                collapsed.push((' ', flag));
+                space = true;
+            }
+        } else {
+            collapsed.push((ch, flag));
+            space = false;
+        }
+    }
+    let mut without_space = Vec::with_capacity(collapsed.len());
+    let mut index = 0;
+    while index < collapsed.len() {
+        if collapsed[index].0 == '^' && collapsed.get(index + 1).is_some_and(|(ch, _)| *ch == ' ') {
+            without_space.push(collapsed[index]);
+            index += 2;
+        } else {
+            without_space.push(collapsed[index]);
+            index += 1;
+        }
+    }
+    let mut carets = Vec::with_capacity(without_space.len());
+    let mut caret = false;
+    for (ch, flag) in without_space {
+        if ch == '^' {
+            if !caret {
+                carets.push((ch, flag));
+                caret = true;
+            }
+        } else {
+            carets.push((ch, flag));
+            caret = false;
+        }
+    }
+    let mut trimmed = trim_pairs(&carets);
+    if trimmed.last().is_some_and(|(ch, _)| *ch == '^') {
+        trimmed = &trimmed[..trimmed.len() - 1];
+    }
+    trim_pairs(trimmed).to_vec()
+}
+
+fn trim_pairs(chars: &[(char, bool)]) -> &[(char, bool)] {
+    let start = chars
+        .iter()
+        .position(|(ch, _)| !ch.is_whitespace())
+        .unwrap_or(chars.len());
+    let end = chars
+        .iter()
+        .rposition(|(ch, _)| !ch.is_whitespace())
+        .map_or(start, |index| index + 1);
+    &chars[start..end]
 }
 
 fn collapse_whitespace(text: &str) -> String {
@@ -626,6 +787,63 @@ mod tests {
         assert_eq!(as_string(&clean_star_text("abc^")), "abc");
         assert_eq!(as_string(&clean_star_text("^")), "");
         assert_eq!(as_string(&clean_star_text("^abc")), "^abc");
+    }
+
+    #[test]
+    fn marked_input_keeps_focus_aligned_with_normalized_text() {
+        let config = Config::from_json(
+            r#"{
+                "symbols": "_~|данет–… ",
+                "symbol_to_id": {
+                    "_": 0, "~": 1, "|": 2, "д": 3, "а": 4, "н": 5,
+                    "е": 6, "т": 7, "–": 8, "…": 9, " ": 10
+                },
+                "speakers": {"baya": 0},
+                "sample_rate": 48000,
+                "n_fft": 16,
+                "hop_length": 4,
+                "win_length": 16,
+                "max_positions": 5000
+            }"#,
+            "focus-test.json",
+        )
+        .expect("Testconfig");
+        let (prepared, flags) = prepare_marked_text_input(&config, "Да — *нет*", None);
+        let plain = prepare_text_input_lang(&config, "Да — нет", None);
+        assert_eq!(prepared, plain, "Markup-Normalisierung wie Klartext");
+        assert_eq!(
+            prepared.sentence.iter().collect::<String>(),
+            "да – нет",
+            "Gedankenstrich auf das vorhandene Symbol abgebildet"
+        );
+        assert_eq!(
+            flags,
+            vec![false, false, false, false, false, true, true, true],
+            "Fokus liegt auf нет"
+        );
+
+        let (_, flags) = prepare_marked_text_input(&config, "*нет* нет", None);
+        assert_eq!(
+            flags,
+            vec![true, true, true, false, false, false, false],
+            "nur das erste нет ist fokussiert"
+        );
+
+        // Ein einzelner Stern zwischen Wörtern fokussiert nicht den Rest.
+        let (prepared, flags) = prepare_marked_text_input(&config, "да * нет", None);
+        assert_eq!(prepared.sentence.iter().collect::<String>(), "да нет");
+        assert!(
+            flags.iter().all(|flag| !*flag),
+            "losgelöster Stern darf keinen Fokus setzen: {flags:?}"
+        );
+
+        // Ein Stern am Wort fokussiert nur dieses Wort, wie in Python.
+        let (_, flags) = prepare_marked_text_input(&config, "да *нет", None);
+        assert_eq!(
+            flags,
+            vec![false, false, false, true, true, true],
+            "Stern fokussiert nur нет"
+        );
     }
 
     #[test]

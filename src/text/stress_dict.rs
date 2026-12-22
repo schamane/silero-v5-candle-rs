@@ -13,6 +13,7 @@ use crate::Result;
 use crate::error::{Error, io_at};
 use crate::text::accentor::is_vowel;
 use crate::text::accentor_uk::{VOWELS as UK_VOWELS, is_clitic, tokenize as tokenize_uk};
+use crate::text::tokens::{Token, word_bounds};
 
 /// Sortierte Wörterbuchzeilen als Byte-Offsets in `data`; kein `String` je Eintrag.
 #[derive(Debug)]
@@ -68,6 +69,11 @@ impl StressDictionary {
 
     /// Parst die Datei und validiert Sortierung, Eindeutigkeit und Vokalposition.
     fn parse_with(data: String, vowel: impl Fn(char) -> bool) -> Result<Self> {
+        let data = if let Some(rest) = data.strip_prefix('\u{feff}') {
+            rest.to_owned()
+        } else {
+            data
+        };
         if data.is_empty() {
             return Err(Error::model_msg("stress_dict.tsv: Datei ist leer"));
         }
@@ -169,7 +175,7 @@ impl StressDictionary {
         sentence: &[char],
         skip_clitics: bool,
     ) -> Vec<char> {
-        let tokens = tokenize_uk(sentence);
+        let tokens = tokenize_for_dictionary(sentence);
         let mut output = Vec::with_capacity(sentence.len());
         let mut index = 0;
         while index < tokens.len() {
@@ -198,31 +204,43 @@ impl StressDictionary {
                         .iter()
                         .flat_map(|part| part.clean.iter().copied())
                         .collect();
-                    if !clean.contains(&'+') {
-                        let lookup = lookup_key(&clean);
-                        if let Some(position) = self.stress(&lookup) {
-                            output.extend_from_slice(&raw[..position.min(raw.len())]);
-                            output.push('+');
-                            output.extend_from_slice(&raw[position.min(raw.len())..]);
-                            index = end + 1;
-                            continue;
-                        }
+                    if !clean.contains(&'+')
+                        && let Some((lookup, offset)) = lookup_key(&clean)
+                        && let Some(position) = self.stress(&lookup)
+                    {
+                        let at = (offset + position).min(raw.len());
+                        output.extend_from_slice(&raw[..at]);
+                        output.push('+');
+                        output.extend_from_slice(&raw[at..]);
+                        index = end + 1;
+                        continue;
                     }
                 }
             }
 
-            if token.clean.contains(&'+') || (skip_clitics && is_clitic(&token.clean)) {
+            let clitic = word_bounds(&token.clean)
+                .is_some_and(|(start, end)| is_clitic(&token.clean[start..end]));
+            if token.clean.contains(&'+') || (skip_clitics && clitic) {
                 output.extend(&token.raw);
                 index += 1;
                 continue;
             }
-            let lookup = lookup_key(&token.clean);
-            let Some(position) = crate::text::homographs_uk::override_position(&tokens, index)
-                .or_else(|| self.stress(&lookup))
-            else {
-                output.extend(&token.raw);
-                index += 1;
-                continue;
+            let position = if let Some(position) =
+                crate::text::homographs_uk::override_position(&tokens, index)
+            {
+                position
+            } else {
+                let Some((lookup, offset)) = lookup_key(&token.clean) else {
+                    output.extend(&token.raw);
+                    index += 1;
+                    continue;
+                };
+                let Some(position) = self.stress(&lookup) else {
+                    output.extend(&token.raw);
+                    index += 1;
+                    continue;
+                };
+                offset + position
             };
             let at = position.min(token.raw.len());
             output.extend_from_slice(&token.raw[..at]);
@@ -245,20 +263,74 @@ impl StressDictionary {
     }
 }
 
-/// Wörterbuchschlüssel eines Tokens.
+/// Teilt die Tokens des Akzentors zusätzlich an Satzzeichen wie `«»`, `…` und
+/// Gedankenstrichen, die der Upstream-Tokenizer im Wort lässt. So werden
+/// `«замок»` und `вода—і` als Wörter erkannt; `-`, Apostrophe und `+` bleiben
+/// Wortzeichen, damit Bindestrich-Komposita und explizite Marken erhalten
+/// bleiben.
+fn tokenize_for_dictionary(sentence: &[char]) -> Vec<Token> {
+    let mut tokens = Vec::new();
+    for token in tokenize_uk(sentence) {
+        if !token.process {
+            tokens.push(token);
+            continue;
+        }
+        let raw = token.raw;
+        let clean = token.clean;
+        let mut start = 0;
+        let mut index = 0;
+        while index < clean.len() {
+            if is_dictionary_word_char(clean[index]) {
+                index += 1;
+                continue;
+            }
+            if start < index {
+                tokens.push(Token {
+                    raw: raw[start..index].to_vec(),
+                    clean: clean[start..index].to_vec(),
+                    process: true,
+                });
+            }
+            let separator_start = index;
+            while index < clean.len() && !is_dictionary_word_char(clean[index]) {
+                index += 1;
+            }
+            tokens.push(Token {
+                raw: raw[separator_start..index].to_vec(),
+                clean: clean[separator_start..index].to_vec(),
+                process: false,
+            });
+            start = index;
+        }
+        if start < clean.len() {
+            tokens.push(Token {
+                raw: raw[start..].to_vec(),
+                clean: clean[start..].to_vec(),
+                process: true,
+            });
+        }
+    }
+    tokens
+}
+
+fn is_dictionary_word_char(ch: char) -> bool {
+    ch.is_alphabetic() || matches!(ch, '-' | '+' | '\'' | '\u{2018}' | '\u{2019}' | '\u{02BC}')
+}
+
+/// Wörterbuchschlüssel eines Tokens und sein Zeichenoffset in `token.clean`.
 ///
-/// `hyphen_parts` hängt allen Teilen außer dem letzten ein `-` an, und das Frontend
-/// lässt typografische Apostrophe stehen; beides kommt in `stress_dict.tsv` nicht vor.
-/// Die Länge bleibt gleich, damit die Trefferposition weiter auf `token.raw` passt.
-fn lookup_key(clean: &[char]) -> String {
-    let end = clean.len() - usize::from(clean.last() == Some(&'-'));
-    clean[..end]
+/// Typografische Apostrophe werden auf ASCII abgebildet; die Länge bleibt gleich,
+/// damit die Trefferposition auf den Rohtext übertragen werden kann.
+fn lookup_key(clean: &[char]) -> Option<(String, usize)> {
+    let (start, end) = word_bounds(clean)?;
+    let key = clean[start..end]
         .iter()
         .map(|ch| match ch {
             '\u{2018}' | '\u{2019}' | '\u{02bc}' => '\'',
             other => *other,
         })
-        .collect()
+        .collect();
+    Some((key, start))
 }
 
 #[cfg(test)]
@@ -272,6 +344,32 @@ mod tests {
     fn parsed_uk(data: &str) -> StressDictionary {
         StressDictionary::parse_with(data.to_owned(), |ch| UK_VOWELS.contains(ch))
             .expect("gültiges ukrainisches Wörterbuch")
+    }
+
+    #[test]
+    fn punctuation_around_words_does_not_hide_dictionary_entries() {
+        let dictionary = parsed_uk("вода\t4\n");
+        let text: Vec<char> = "«вода» і вода…".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "«вод+а» і вод+а…");
+    }
+
+    #[test]
+    fn punctuation_between_words_keeps_dictionary_stress() {
+        let dictionary = parsed_uk("вода\t4\nзамок\t4\n");
+        let text: Vec<char> = "Старовинний «замок», навісний «замок», вода—і"
+            .chars()
+            .collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "Старовинний «з+амок», навісний «зам+ок», вод+а—і");
+    }
+
+    #[test]
+    fn bom_is_ignored_before_the_first_entry() {
+        let dictionary = parsed_uk("\u{feff}вода\t4\n");
+        let text: Vec<char> = "вода".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "вод+а");
     }
 
     #[test]

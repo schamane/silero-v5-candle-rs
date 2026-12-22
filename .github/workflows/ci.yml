@@ -21,11 +21,26 @@ jobs:
         run: command -v rg >/dev/null || brew install ripgrep
       - run: cargo fmt --all -- --check
       - run: make lint-rust
-      - run: make test-debug
+      - run: make lint-wasm
+      - run: make test
       - run: make check-docs
       - run: make check-linux
       - run: make check-wasm
       - run: cargo package
+
+  # Model weights are not committed. Point the repository variable
+  # SILERO_GOLDEN_RUNNER at a self-hosted runner that has `models/` populated
+  # to run the full release suite with SILERO_REQUIRE_GOLDEN=1. Only pushes
+  # to main run there, never pull-request code.
+  golden:
+    if: vars.SILERO_GOLDEN_RUNNER != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.SILERO_GOLDEN_RUNNER }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: SILERO_REQUIRE_GOLDEN=1 make test
 
   audit:
     runs-on: ubuntu-latest

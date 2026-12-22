@@ -10,7 +10,7 @@ Beispiele:
     uv run --with torch scripts/ukrainian_demo.py
     uv run --with torch scripts/ukrainian_demo.py --voice ukr_tetiana
     uv run --with torch scripts/ukrainian_demo.py --text "Прив+іт, як спр+ави?" --no-play
-    uv run --with torch --with silero-stress scripts/ukrainian_demo.py --text "Привіт, як справи?"
+    uv run --with torch --with silero-stress==1.5 scripts/ukrainian_demo.py --text "Привіт, як справи?"
 
 Das Modell wird bei Bedarf von models.silero.ai geladen (88 MB) und unter
 ~/.cache/silero/ abgelegt. Es gilt die Silero-Lizenz (CC BY-NC-SA 4.0).
@@ -86,17 +86,17 @@ def ensure_model(explicit: str | None) -> Path:
                 f"SHA-256 passt nicht: {path}\n  erwartet {MODEL_SHA256}\n  erhalten {actual}"
             )
         return path
-    # Cache und lokale Arbeitskopie nur verwenden, wenn der Hash stimmt; sonst
-    # eine frische Kopie in den Cache laden.
-    for candidate in (cache_path(), Path("/tmp/v5_cis_ext.pt")):
-        if candidate.is_file():
-            if sha256(candidate) == MODEL_SHA256:
-                return candidate
-            print(
-                f"warnung: {candidate} hat eine falsche SHA-256 und wird ignoriert",
-                file=sys.stderr,
-            )
+    # Nur den privaten Cache verwenden, wenn der Hash stimmt; eine Datei in
+    # /tmp ist für andere lokale Benutzer austauschbar (TOCTOU) und wird nicht
+    # als Modellquelle akzeptiert.
     cached = cache_path()
+    if cached.is_file():
+        if sha256(cached) == MODEL_SHA256:
+            return cached
+        print(
+            f"warnung: {cached} hat eine falsche SHA-256 und wird ignoriert",
+            file=sys.stderr,
+        )
     download(MODEL_URL, cached)
     actual = sha256(cached)
     if actual != MODEL_SHA256:
@@ -128,7 +128,7 @@ def auto_stress(text: str) -> str:
             "Hinweis: kein '+' im Text und silero-stress nicht installiert.\n"
             "         Betonung bleibt dem Modell überlassen. Für exakte Betonung\n"
             "         '+vor dem betonten Vokal' setzen oder\n"
-            "         'uv run --with torch --with silero-stress ...' verwenden.",
+            "         'uv run --with torch --with silero-stress==1.5 ...' verwenden.",
             file=sys.stderr,
         )
         return text

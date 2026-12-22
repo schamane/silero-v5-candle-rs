@@ -3,6 +3,7 @@
 #[path = "silero/piper.rs"]
 mod piper;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -27,7 +28,7 @@ Optionen:
   --device GERÄT        auto, cpu oder metal (nur silero; Standard: $SILERO_DEVICE, sonst auto)
   --skip-clitics        ukrainische Klitika/Funktionswörter unbetont lassen (nur silero)
   --piper BIN           Piper-Programm (nur piper; Standard: $PIPER_BIN, sonst piper)
-  --help                diese Hilfe anzeigen
+  -h, --help            diese Hilfe anzeigen
   --                    beendet die Optionen; danach darf TEXT mit -- beginnen
 
 Mit --engine piper wird das externe Programm Piper mit DIR/tetiana.onnx und
@@ -154,7 +155,7 @@ where
     let mut words = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--help" => return Ok(Command::Help),
+            "-h" | "--help" => return Ok(Command::Help),
             "--" => {
                 words.extend(args.by_ref());
                 break;
@@ -179,7 +180,7 @@ where
             "--device" => device = Some(value(&mut args, "--device", "ein Gerät")?.parse()?),
             "--skip-clitics" => skip_clitics = true,
             "--out" => out = Some(PathBuf::from(value(&mut args, "--out", "einen Pfad")?)),
-            flag if flag.starts_with("--") => {
+            flag if flag.starts_with('-') && flag != "-" => {
                 return Err(Error::Input(format!("unbekannte Option {flag}")));
             }
             other => words.push(other.to_string()),
@@ -256,9 +257,16 @@ fn env_piper_bin() -> String {
 
 /// `SILERO_DEVICE` als Rückfall, wenn `--device` fehlt.
 fn env_device() -> Result<DeviceChoice> {
-    match std::env::var("SILERO_DEVICE") {
-        Ok(value) => value.parse(),
-        Err(_) => Ok(DeviceChoice::Auto),
+    parse_device_env(std::env::var_os("SILERO_DEVICE"))
+}
+
+fn parse_device_env(value: Option<OsString>) -> Result<DeviceChoice> {
+    match value {
+        None => Ok(DeviceChoice::Auto),
+        Some(value) => value
+            .into_string()
+            .map_err(|_| Error::Input("SILERO_DEVICE ist kein gültiges UTF-8".into()))?
+            .parse(),
     }
 }
 
@@ -293,6 +301,39 @@ mod tests {
             Err(Error::Input(message)) => message,
             _ => panic!("expected input error for {args:?}"),
         }
+    }
+
+    #[test]
+    fn short_help_flag_is_not_spoken() {
+        let args = ["-h"].into_iter().map(str::to_owned);
+        assert!(
+            matches!(parse_args(args), Ok(Command::Help)),
+            "-h muss Hilfe anzeigen"
+        );
+    }
+
+    #[test]
+    fn unknown_dash_options_are_rejected_not_spoken() {
+        for flag in ["-o", "-x", "--unbekannt"] {
+            let message = input_error(&[flag, "--out", "out.wav", "Текст"]);
+            assert!(
+                message.contains(flag) && message.contains("unbekannte Option"),
+                "{flag} muss als Option abgelehnt werden: {message}"
+            );
+        }
+        let request = request(&["--out", "out.wav", "--", "-o", "Текст"]);
+        assert_eq!(request.text, "-o Текст", "nach -- bleibt -o Text");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_device_env_is_rejected() {
+        use std::os::unix::ffi::OsStringExt;
+        let value = OsString::from_vec(vec![0xff]);
+        let error = parse_device_env(Some(value))
+            .expect_err("nicht-UTF-8 muss ein Fehler sein")
+            .to_string();
+        assert!(error.contains("SILERO_DEVICE"), "Fehler: {error}");
     }
 
     #[test]

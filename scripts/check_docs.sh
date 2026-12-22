@@ -2,6 +2,10 @@
 # Checks that things named in the docs still exist. Catches stale references,
 # not wrong prose or wrong numbers.
 set -u
+if ! command -v rg >/dev/null 2>&1; then
+  echo "error: ripgrep (rg) is required for check_docs.sh" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 DOCS="SPEC-STE.md README.md AGENTS.md"
 fail=0

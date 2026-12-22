@@ -141,8 +141,44 @@ struct Vocab {
     positions: HashMap<String, usize>,
 }
 
+impl Language {
+    /// `true`, wenn `ch` (kanonischer Apostroph) zum Wort zählen darf.
+    fn keeps(&self, ch: char) -> bool {
+        self.alpha.contains(ch) || (is_apostrophe(ch) && self.alpha.chars().any(is_apostrophe))
+    }
+}
+
+/// Vereinheitlicht die gebräuchlichen Apostrophzeichen für den Wörterbuchvergleich.
+fn canonical_char(ch: char) -> char {
+    if is_apostrophe(ch) { '\'' } else { ch }
+}
+
+fn is_apostrophe(ch: char) -> bool {
+    matches!(
+        ch,
+        '\'' | '\u{2018}' | '\u{2019}' | '\u{201B}' | '\u{02BC}' | '\u{2032}' | '\u{FF07}'
+    )
+}
+
+/// Liefert die für das Wörterbuch relevanten Zeichen samt ihrer Position im Rohtoken.
+fn clean_with_map(raw: &str, language: &Language) -> (Vec<char>, Vec<usize>) {
+    let mut clean = Vec::new();
+    let mut map = Vec::new();
+    for (raw_index, ch) in raw.chars().enumerate() {
+        for lower in ch.to_lowercase() {
+            let ch = canonical_char(lower);
+            if language.keeps(ch) {
+                clean.push(ch);
+                map.push(raw_index);
+            }
+        }
+    }
+    (clean, map)
+}
+
 impl Vocab {
     fn parse(data: &str, language: &'static Language, label: &str) -> Result<Self> {
+        let data = data.strip_prefix('\u{feff}').unwrap_or(data);
         if data.is_empty() {
             return Err(Error::model_msg(format!("{label}: Datei ist leer")));
         }
@@ -171,13 +207,14 @@ impl Vocab {
                     line_no + 1
                 ))
             })?;
-            if word.chars().nth(position).is_none() {
+            let key: String = word.chars().map(canonical_char).collect();
+            if key.chars().nth(position).is_none() {
                 return Err(Error::model_msg(format!(
                     "{label}: Position {position} außerhalb von {word:?} in Zeile {}",
                     line_no + 1
                 )));
             }
-            if positions.insert(word.to_owned(), position).is_some() {
+            if positions.insert(key, position).is_some() {
                 return Err(Error::model_msg(format!(
                     "{label}: {word:?} ist doppelt (Zeile {})",
                     line_no + 1
@@ -304,8 +341,10 @@ impl SimpleAccentor {
 
 fn contains_alpha(text: &str, language: &Language) -> bool {
     text.chars().any(|ch| {
-        ch.to_lowercase()
-            .any(|lower| language.alpha.contains(lower))
+        ch.to_lowercase().any(|lower| {
+            let lower = canonical_char(lower);
+            lower.is_alphabetic() && language.alpha.contains(lower)
+        })
     })
 }
 
@@ -334,29 +373,44 @@ fn push_word(out: &mut String, word: &str, vocab: &Vocab, ignored: &[&str]) {
 }
 
 fn push_token(out: &mut String, token: &str, vocab: &Vocab, ignored: &[&str]) {
-    let lower: String = token.chars().flat_map(char::to_lowercase).collect();
-    let clean: String = lower
-        .chars()
-        .filter(|ch| vocab.language.alpha.contains(*ch))
-        .collect();
+    let (clean_chars, clean_to_raw) = clean_with_map(token, vocab.language);
+    // Apostrophe am Wortrand sind Anführungszeichen, keine Wortzeichen;
+    // interne Apostrophe (`аб'ект`) bleiben für den Wörterbuchvergleich.
+    let leading = clean_chars
+        .iter()
+        .take_while(|ch| is_apostrophe(**ch))
+        .count();
+    let trailing = clean_chars
+        .iter()
+        .rev()
+        .take_while(|ch| is_apostrophe(**ch))
+        .count();
+    let end = clean_chars.len().saturating_sub(trailing).max(leading);
+    let clean_chars = &clean_chars[leading..end];
+    let clean_to_raw = &clean_to_raw[leading..end];
+    let clean: String = clean_chars.iter().collect();
     let need = !clean.is_empty() && !ignored.iter().any(|word| *word == clean);
-    if !need || lower.contains('+') {
+    let have_stress = token.chars().any(|ch| ch == '+');
+    if !need || have_stress {
         out.push_str(token);
         return;
     }
     if let Some(&position) = vocab.positions.get(&clean) {
-        push_stressed(out, token, position);
+        let raw_position = clean_to_raw.get(position).copied();
+        push_stressed(out, token, raw_position);
         return;
     }
-    match oov_stress(token, vocab.language) {
-        Some(position) => push_stressed(out, token, position),
+    match oov_stress(clean_chars, vocab.language) {
+        Some(position) => {
+            let raw_position = clean_to_raw.get(position).copied();
+            push_stressed(out, token, raw_position);
+        }
         None => out.push_str(token),
     }
 }
 
-fn oov_stress(raw: &str, language: &Language) -> Option<usize> {
-    let lower: Vec<char> = raw.chars().flat_map(char::to_lowercase).collect();
-    let vowel_ids: Vec<usize> = lower
+fn oov_stress(clean: &[char], language: &Language) -> Option<usize> {
+    let vowel_ids: Vec<usize> = clean
         .iter()
         .enumerate()
         .filter_map(|(index, ch)| language.vowels.contains(*ch).then_some(index))
@@ -381,15 +435,17 @@ fn oov_stress(raw: &str, language: &Language) -> Option<usize> {
     }
 }
 
-fn push_stressed(out: &mut String, raw: &str, position: usize) {
-    let len = raw.chars().count();
+fn push_stressed(out: &mut String, raw: &str, position: Option<usize>) {
+    let position = position.unwrap_or_else(|| raw.chars().count());
+    let mut inserted = false;
     for (index, ch) in raw.chars().enumerate() {
         if index == position {
             out.push('+');
+            inserted = true;
         }
         out.push(ch);
     }
-    if position >= len {
+    if !inserted {
         out.push('+');
     }
 }
@@ -440,6 +496,79 @@ mod tests {
         assert_eq!(
             uzb.accent("Salom, dunyo", "uzb_anora"),
             Some("Sal+om, duny+o".to_owned())
+        );
+    }
+
+    #[test]
+    fn maps_stress_positions_through_quotes_and_case_expansion() {
+        let bel = SimpleAccentor::from_vocab("bel", "справы\t3\n");
+        assert_eq!(
+            bel.accent("'справы'", "bel_anatoliy"),
+            Some("'спр+авы'".to_owned()),
+            "ASCII-Apostrophe als Anführungszeichen"
+        );
+        assert_eq!(
+            bel.accent("‘справы’", "bel_anatoliy"),
+            Some("‘спр+авы’".to_owned())
+        );
+        let bel = SimpleAccentor::from_vocab("bel", "справы\t3\n");
+        assert_eq!(
+            bel.accent("«справы»", "bel_anatoliy"),
+            Some("«спр+авы»".to_owned())
+        );
+        assert_eq!(
+            bel.accent("справы…", "bel_anatoliy"),
+            Some("спр+авы…".to_owned())
+        );
+        let aze = SimpleAccentor::from_vocab("aze_lat", "salam\t3\n");
+        assert_eq!(
+            aze.accent("İlham", "aze_gamat"),
+            Some("İlh+am".to_owned()),
+            "İ expandiert beim Lowercase zu zwei Codepoints"
+        );
+    }
+
+    #[test]
+    fn apostrophes_match_vocab_forms_and_do_not_select_latin() {
+        let bel = SimpleAccentor::from_vocab("bel", "аб’ект\t3\n");
+        assert_eq!(
+            bel.accent("аб'ект", "bel_anatoliy"),
+            Some("аб'+ект".to_owned()),
+            "ASCII-Apostroph muss den bel-Eintrag treffen"
+        );
+
+        let mut vocabs = HashMap::new();
+        for code in ["aze_lat", "aze_cyr"] {
+            let language = LANGUAGES
+                .iter()
+                .find(|language| language.code == code)
+                .expect("Sprache in LANGUAGES");
+            let data = if code == "aze_cyr" {
+                "салам\t3\n"
+            } else {
+                "salam\t3\n"
+            };
+            vocabs.insert(
+                code,
+                Vocab::parse(data, language, code).expect("Testvokabular"),
+            );
+        }
+        let acc = SimpleAccentor { vocabs };
+        let selected = acc
+            .select("aze_gamat", "салам'")
+            .expect("kyrillischer Text mit Apostroph");
+        assert_eq!(
+            selected.language.code, "aze_cyr",
+            "Apostroph darf nicht die lateinische Variante wählen"
+        );
+    }
+
+    #[test]
+    fn bom_is_accepted_before_the_first_entry() {
+        let bel = SimpleAccentor::from_vocab("bel", "\u{feff}справы\t3\n");
+        assert_eq!(
+            bel.accent("справы", "bel_anatoliy"),
+            Some("спр+авы".to_owned())
         );
     }
 

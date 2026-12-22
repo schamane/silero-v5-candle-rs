@@ -3,10 +3,10 @@
 //! Portiert die Markup-Behandlung aus `PartTTSModelMultiAcc_v3.apply_tts`:
 //! `*wort*` setzt eine Fokusmaske (Stärke 3), `**wort**` zusätzlich die
 //! Emphase-Verschiebung der Satz-Typ-IDs um `TYPE_COUNT`. Die Sterne werden
-//! vor der Textnormalisierung entfernt; der Fokus wird über die betonten Wörter
-//! der Akzentor-Ausgabe rekonstruiert.
+//! vor der Textnormalisierung entfernt; die Fokus-Flags werden durch dieselbe
+//! Normalisierung getragen und über die Akzentor-Ausgabe auf die Sequenztoken
+//! übertragen.
 
-use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::text::normalize::split_chunks_with_cut;
 use crate::text::type_ids::{build_type_ids, place_tokens, sentence_spans_and_types};
@@ -75,20 +75,85 @@ pub(crate) fn parse_markup(text: &str) -> Result<Markup> {
     })
 }
 
-/// Zerlegt Text in Chunks, ohne eine `*wort*`- oder `**wort**`-Gruppe zu
-/// zerteilen. Die `v5_6`-Markup-Gruppen enthalten keine Leerzeichen; nur der
-/// Notfall-Schnitt bei `limit` kann daher mitten in einer Gruppe liegen.
+/// Zerlegt Text in Chunks, ohne eine kürzere `*wort*`- oder `**wort**`-Gruppe zu
+/// zerteilen. Eine Gruppe, die länger als `limit` ist, wird in mehrere gültige
+/// gleich markierte Gruppen zerlegt, die zusammen weniger als `limit` Zeichen
+/// haben.
 pub(crate) fn split_chunks_markup(text: &str, limit: usize) -> Vec<String> {
-    split_chunks_with_cut(text, limit, avoid_star_cut)
+    let limit = limit.max(3);
+    let chunks = split_chunks_with_cut(text, limit, avoid_star_cut);
+    chunks
+        .into_iter()
+        .flat_map(|chunk| split_overlong_chunk(&chunk, limit))
+        .collect()
+}
+
+/// Zerlegt einen Chunk, der eine überlange Stern-Gruppe enthält, in gültige
+/// Chunks mit rebalancierten Sternen.
+fn split_overlong_chunk(chunk: &str, limit: usize) -> Vec<String> {
+    if chunk.chars().count() <= limit {
+        return vec![chunk.to_owned()];
+    }
+    let chars: Vec<char> = chunk.chars().collect();
+    let overlong: Vec<(usize, usize, usize)> = star_groups(&chars)
+        .into_iter()
+        .filter(|(start, end, _)| end - start > limit)
+        .collect();
+    if overlong.is_empty() {
+        // Keine überlange Gruppe: der Chunk sollte bereits passen. Als
+        // Sicherheitsnetz bleibt der Klartext-Schnitt.
+        return split_chunks_with_cut(chunk, limit, |_, cut| cut);
+    }
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    for (start, end, star_len) in overlong {
+        if start > cursor {
+            let prefix: String = chars[cursor..start].iter().collect();
+            out.extend(split_chunks_with_cut(&prefix, limit, avoid_star_cut));
+        }
+        let body = &chars[start + star_len..end - star_len];
+        if limit <= 2 * star_len {
+            let body: String = body.iter().collect();
+            out.extend(split_chunks_with_cut(&body, limit, |_, cut| cut));
+        } else {
+            let marker = "*".repeat(star_len);
+            let max_body = limit - 2 * star_len;
+            for part in body.chunks(max_body) {
+                let part: String = part.iter().collect();
+                out.push(format!("{marker}{part}{marker}"));
+            }
+        }
+        cursor = end;
+    }
+    if cursor < chars.len() {
+        let suffix: String = chars[cursor..].iter().collect();
+        out.extend(split_chunks_with_cut(&suffix, limit, avoid_star_cut));
+    }
+    out
 }
 
 /// Verschiebt einen Schnitt aus einer Stern-Gruppe heraus: an den Gruppenanfang,
-/// oder bei einer Gruppe am Textanfang hinter ihr Ende.
+/// oder bei einer Gruppe am Textanfang hinter ihr Ende. Es wird nur der
+/// Leerraum-Run um den Schnitt untersucht, nicht der ganze Resttext.
 fn avoid_star_cut(chars: &[char], cut: usize) -> usize {
     if cut == 0 || cut >= chars.len() {
         return cut;
     }
-    for (start, end, _) in star_groups(chars) {
+    let run_start = chars[..cut]
+        .iter()
+        .rposition(|ch| ch.is_whitespace())
+        .map_or(0, |index| index + 1);
+    // Eine Gruppe, die `cut` enthält, muss vor `cut` mit `*` beginnen.
+    if !chars[run_start..cut].contains(&'*') {
+        return cut;
+    }
+    let run_end = chars[cut..]
+        .iter()
+        .position(|ch| ch.is_whitespace())
+        .map_or(chars.len(), |index| cut + index);
+    for (start, end, _) in star_groups(&chars[run_start..run_end]) {
+        let start = start + run_start;
+        let end = end + run_start;
         if start < cut && cut < end {
             return if start > 0 { start } else { end };
         }
@@ -180,75 +245,64 @@ fn replace_double_groups(chars: &[char], groups: &[(usize, usize)]) -> Vec<char>
     out
 }
 
-/// Baut `accented_focus_text`: markiert in der Akzentor-Ausgabe genau die
-/// Wörter, die im Eingabetext mit `*` umschlossen waren, erneut mit Sternen.
-pub(crate) fn reconstruct_focus_text(original: &str, accented_clear: &str) -> String {
-    let mut focus_words: Vec<String> = original
-        .split_whitespace()
-        .filter(|word| word.contains('*'))
-        .map(|word| {
-            word.chars()
-                .filter(|ch| !matches!(ch, '*' | '+'))
-                .collect::<String>()
-                .to_lowercase()
-        })
-        .collect();
-    accented_clear
-        .split_whitespace()
-        .map(|word| {
-            let clean_word = word
-                .chars()
-                .filter(|ch| *ch != '+')
-                .collect::<String>()
-                .to_lowercase();
-            if let Some(index) = focus_words.iter().position(|focus| *focus == clean_word) {
-                focus_words.remove(index);
-                format!("*{word}*")
-            } else {
-                word.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// `parse_focus_from_text`: Fokusmaske über die Zeichen der Sequenz `|…~`.
+/// Baut die Fokusmaske über die Sequenz `|…~` aus den Fokus-Flags des
+/// vorbereiteten Satzes und dem akzentuierten Satz.
 ///
+/// Die Flags werden zeichenweise auf die Akzentor-Ausgabe übertragen; ein
+/// eingefügtes `+` erbt das Flag seines Vokals, ein `е`→`ё`-Tausch behält es.
 /// Die Werte werden wie `place_tokens` mit Offset 1 und Endwert 0 gesetzt.
 pub(crate) fn focus_mask(
-    config: &Config,
-    original: &str,
-    accented_clear: &str,
+    prepared: &[char],
+    focus_flags: &[bool],
+    accented: &[char],
     seq_len: usize,
 ) -> Vec<u32> {
-    let text = reconstruct_focus_text(original, accented_clear);
-    let mut flags = Vec::new();
-    let mut in_focus = false;
-    for ch in text.chars() {
-        if ch == '*' {
-            in_focus = !in_focus;
-        } else {
-            flags.push(in_focus);
-        }
-    }
-    let clean: String = text.chars().filter(|ch| *ch != '*').collect();
-    let processed: Vec<char> = clean
-        .chars()
-        .flat_map(char::to_lowercase)
-        .map(|ch| if ch == '-' { ' ' } else { ch })
-        .collect();
-    let mut values = Vec::new();
-    for (index, ch) in processed.into_iter().enumerate() {
-        if config.has_symbol(ch) {
-            let flag = flags.get(index).copied().unwrap_or(false);
-            values.push(if flag && !FOCUS_SKIP_CHARS.contains(&ch) {
+    let accented_flags = transfer_flags(prepared, focus_flags, accented);
+    let values: Vec<u32> = accented
+        .iter()
+        .zip(accented_flags)
+        .map(|(&ch, flag)| {
+            if flag && !FOCUS_SKIP_CHARS.contains(&ch) {
                 DEFAULT_FOCUS
             } else {
                 0
-            });
+            }
+        })
+        .collect();
+    place_tokens(&values, seq_len, 0)
+}
+
+/// Überträgt Zeichen-Flags von der vorbereiteten auf die akzentuierte Fassung.
+///
+/// Der Akzentor fügt `+` ein und ersetzt gelegentlich `е` durch `ё`; der
+/// Homograph-Löser ersetzt Wörter bei gleicher Länge. Eingefügte `+` erben das
+/// Flag des folgenden, sonst des vorherigen Zeichens.
+fn transfer_flags(source: &[char], source_flags: &[bool], dest: &[char]) -> Vec<bool> {
+    let mut output = Vec::with_capacity(dest.len());
+    let mut source_index = 0usize;
+    for &ch in dest {
+        if source_index < source.len() && ch == source[source_index] {
+            output.push(source_flags.get(source_index).copied().unwrap_or(false));
+            source_index += 1;
+        } else if ch == '+' {
+            let flag = source_flags
+                .get(source_index)
+                .copied()
+                .or_else(|| {
+                    source_index
+                        .checked_sub(1)
+                        .and_then(|index| source_flags.get(index).copied())
+                })
+                .unwrap_or(false);
+            output.push(flag);
+        } else if source_index < source.len() {
+            output.push(source_flags.get(source_index).copied().unwrap_or(false));
+            source_index += 1;
+        } else {
+            output.push(source_flags.last().copied().unwrap_or(false));
         }
     }
-    place_tokens(&values, seq_len, 0)
+    output
 }
 
 /// Typ-IDs, Fokusmaske und Satzspannen eines markierten Textes.
@@ -391,31 +445,100 @@ mod tests {
 
     #[test]
     fn reconstructs_focus_mask_like_python() {
-        let markup = parse_markup("*привет* мир").expect("Markup");
-        let config = crate::config::Config::from_json(
-            r#"{
-                "symbols": "_~|!+, -.:;?абвгдежзийклмнопрстуфхцчшщъыьэюяё–…",
-                "symbol_to_id": {
-                    "_": 0, "~": 1, "|": 2, "!": 3, "+": 4, ",": 5, "-": 6,
-                    ".": 7, ":": 8, ";": 9, "?": 10, " ": 11, "а": 12, "б": 13,
-                    "в": 14, "г": 15, "д": 16, "е": 17, "ж": 18, "з": 19, "и": 20,
-                    "й": 21, "к": 22, "л": 23, "м": 24, "н": 25, "о": 26, "п": 27,
-                    "р": 28, "с": 29, "т": 30, "у": 31, "ф": 32, "х": 33, "ц": 34,
-                    "ч": 35, "ш": 36, "щ": 37, "ъ": 38, "ы": 39, "ь": 40, "э": 41,
-                    "ю": 42, "я": 43, "ё": 44, "–": 45, "…": 46
-                },
-                "speakers": {"baya": 0},
-                "sample_rate": 48000,
-                "n_fft": 16,
-                "hop_length": 4,
-                "win_length": 16,
-                "max_positions": 5000
-            }"#,
-            "markup-test.json",
-        )
-        .expect("Testconfig");
-        let mask = focus_mask(&config, &markup.original, "прив+ет м+ир", 14);
+        let prepared: Vec<char> = "привет мир".chars().collect();
+        let flags = vec![true; 6]
+            .into_iter()
+            .chain(std::iter::once(false))
+            .chain(vec![false; 3])
+            .collect::<Vec<_>>();
+        let accented: Vec<char> = "прив+ет м+ир".chars().collect();
+        let mask = focus_mask(&prepared, &flags, &accented, 14);
         assert_eq!(mask, vec![3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn focus_mask_follows_normalized_dash_yo_and_word_position() {
+        // `Да — *нет*` wird zu `да – нет`; der Fokus bleibt auf `нет`.
+        let prepared: Vec<char> = "да – нет".chars().collect();
+        let flags = vec![false, false, false, false, false, true, true, true];
+        let accented: Vec<char> = "да – н+ет".chars().collect();
+        let mask = focus_mask(&prepared, &flags, &accented, accented.len() + 2);
+        let tokens: Vec<char> = std::iter::once('|')
+            .chain(accented.iter().copied())
+            .chain(std::iter::once('~'))
+            .collect();
+        for (index, token) in tokens.iter().enumerate() {
+            let focused = matches!(token, 'н' | '+' | 'е' | 'т');
+            let expected = if focused { DEFAULT_FOCUS } else { 0 };
+            if index == 0 {
+                // `place_tokens` kopiert den ersten Wert in den SOS-Slot.
+                assert_eq!(mask[index], 0, "SOS-Slot bei {tokens:?}");
+            } else {
+                assert_eq!(mask[index], expected, "Token {token:?} bei {index}");
+            }
+        }
+
+        // Der Akzentor schreibt `ещё`; der Fokus auf `*еще*` bleibt erhalten.
+        let prepared: Vec<char> = "еще".chars().collect();
+        let flags = vec![true; 3];
+        let accented: Vec<char> = "ещ+ё".chars().collect();
+        let mask = focus_mask(&prepared, &flags, &accented, accented.len() + 2);
+        assert_eq!(mask, vec![3, 3, 3, 3, 3, 0], "ё statt е");
+
+        // Fokus auf dem zweiten gleichen Wort, nicht auf dem ersten.
+        let prepared: Vec<char> = "нет нет".chars().collect();
+        let flags = vec![false, false, false, false, true, true, true];
+        let accented: Vec<char> = "н+ет н+ет".chars().collect();
+        let mask = focus_mask(&prepared, &flags, &accented, accented.len() + 2);
+        let tokens: Vec<char> = std::iter::once('|')
+            .chain(accented.iter().copied())
+            .chain(std::iter::once('~'))
+            .collect();
+        let first_end = tokens.iter().position(|ch| *ch == ' ').unwrap_or(0);
+        assert!(
+            mask[..first_end].iter().all(|value| *value == 0),
+            "erstes Wort darf nicht fokussiert sein: {mask:?}"
+        );
+        assert!(
+            mask[first_end + 1..tokens.len() - 1]
+                .iter()
+                .all(|value| *value == DEFAULT_FOCUS),
+            "zweites Wort muss fokussiert sein: {mask:?}"
+        );
+    }
+
+    #[test]
+    fn overlong_star_group_still_respects_limit() {
+        let body = "а".repeat(1000);
+        for marker in ["*", "**"] {
+            let text = format!("{marker}{body}{marker}");
+            let chunks = split_chunks_markup(&text, 400);
+            assert!(
+                chunks.len() >= 3,
+                "{marker}: lange Gruppe muss geteilt werden"
+            );
+            assert!(
+                chunks.iter().all(|chunk| chunk.chars().count() <= 400),
+                "{marker}: Chunk über 400: {:?}",
+                chunks
+                    .iter()
+                    .map(|chunk| chunk.chars().count())
+                    .collect::<Vec<_>>()
+            );
+            let mut clear = String::new();
+            for chunk in &chunks {
+                let parsed = parse_markup(chunk).unwrap_or_else(|error| {
+                    panic!("{marker}: ungültiger Chunk {chunk:?}: {error}")
+                });
+                assert_eq!(
+                    parsed.emphasis_groups.len(),
+                    usize::from(marker.len() == 2),
+                    "{marker}: Emphase im Chunk muss erhalten bleiben"
+                );
+                clear.push_str(&parsed.clear);
+            }
+            assert_eq!(clear, body, "{marker}: Inhalt bleibt erhalten");
+        }
     }
 
     #[test]

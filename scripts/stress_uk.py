@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["silero-stress", "torch", "numpy"]
+# dependencies = ["silero-stress==1.5", "torch", "numpy"]
 # ///
 """Setzt ukrainische Stressmarken (`+` vor dem betonten Vokal).
 

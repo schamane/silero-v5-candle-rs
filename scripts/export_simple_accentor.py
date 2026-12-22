@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["silero-stress"]
+# dependencies = ["silero-stress==1.5"]
 # ///
 """Export the MIT-licensed `silero-stress` SimpleAccentor vocabularies.
 

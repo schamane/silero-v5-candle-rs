@@ -217,6 +217,7 @@ impl Config {
         let path = Path::new(label);
         let mut config: Self = serde_json::from_str(text).map_err(|e| Error::model(label, e))?;
         let (char_ids, symbol_count) = config.validate_symbols(path)?;
+        config.validate_control_symbols(path, &char_ids)?;
         let speaker_count = config.validate_speakers(path)?;
         config.stress = config.take_stress(path, &char_ids)?;
         config.validate_architecture(path)?;
@@ -286,6 +287,26 @@ impl Config {
         Ok((char_ids, symbol_count))
     }
 
+    /// Prüft, dass die Steuerzeichen der Pipeline im Symbolalphabet vorhanden sind.
+    ///
+    /// Fehlen sie, scheitert sonst erst die erste Synthese mit einem
+    /// `Error::Input` für `unbekanntes Symbol`, obwohl das Modellpaket defekt ist.
+    fn validate_control_symbols(&self, path: &Path, char_ids: &HashMap<char, u32>) -> Result<()> {
+        let required: &[char] = match self.architecture {
+            Architecture::V5 | Architecture::V4Ua => &['|', '~'],
+            Architecture::MykytaV2 => &['.', '~'],
+        };
+        for &ch in required {
+            if !char_ids.contains_key(&ch) {
+                return Err(Error::model_msg(format!(
+                    "{}: Steuerzeichen {ch:?} fehlt im Symbolalphabet",
+                    path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Prüft Sprecher-IDs auf Lücken-Deckung und Duplikate. Liefert die Zeilenzahl der
     /// Speaker-Embeddings.
     fn validate_speakers(&self, path: &Path) -> Result<usize> {
@@ -336,7 +357,10 @@ impl Config {
             )));
         }
         let russian = match (self.bert.take(), self.tokenizer.take()) {
-            (Some(bert), Some(tokenizer)) => Some((bert, tokenizer)),
+            (Some(bert), Some(tokenizer)) => {
+                validate_bert(path, &bert)?;
+                Some((bert, tokenizer))
+            }
             (None, None) => None,
             _ => {
                 return Err(Error::model_msg(format!(
@@ -666,11 +690,6 @@ impl Config {
         Ok(ids)
     }
 
-    /// `true`, wenn `ch` ein Symbol aus `config.json` ist.
-    pub(crate) fn has_symbol(&self, ch: char) -> bool {
-        self.char_ids.contains_key(&ch)
-    }
-
     /// # Errors
     ///
     /// Gibt einen Fehler zurück, wenn `ch` kein Symbol aus `config.json` ist.
@@ -711,6 +730,20 @@ impl Config {
         !self.ext_alph_tables.is_empty()
     }
 
+    /// `true`, wenn `ch` im `alphabet` des Pakets liegt.
+    pub(crate) fn is_in_alphabet(&self, ch: char) -> bool {
+        self.alphabet_set.contains(&ch)
+    }
+
+    /// Zielzeichenfolge eines `ext_alph`-Eintrags für `ch` in Sprache `lang`.
+    pub(crate) fn ext_alph_char(&self, ch: char, lang: Option<&str>) -> Option<&str> {
+        let lang = lang?;
+        self.ext_alph_tables
+            .get(lang)
+            .and_then(|table| table.get(&ch))
+            .map(String::as_str)
+    }
+
     /// Wendet die `ext_alph`-Umschreibung für `lang` an.
     ///
     /// Wie im TorchScript-Paket wird nur umgeschrieben, wenn mindestens ein
@@ -741,6 +774,32 @@ impl Config {
         }
         Cow::Owned(out)
     }
+}
+
+/// Prüft die BERT-Konfiguration, bevor `candle` mit Division durch 0 oder
+/// unpassenden Head-Dimensionen panikieren kann.
+fn validate_bert(path: &Path, bert: &BertConfig) -> Result<()> {
+    if bert.hidden_size == 0 {
+        return Err(Error::model_msg(format!(
+            "{}: hidden_size 0",
+            path.display()
+        )));
+    }
+    if bert.num_attention_heads == 0 {
+        return Err(Error::model_msg(format!(
+            "{}: num_attention_heads 0",
+            path.display()
+        )));
+    }
+    if !bert.hidden_size.is_multiple_of(bert.num_attention_heads) {
+        return Err(Error::model_msg(format!(
+            "{}: hidden_size {} ist nicht durch num_attention_heads {} teilbar",
+            path.display(),
+            bert.hidden_size,
+            bert.num_attention_heads
+        )));
+    }
+    Ok(())
 }
 
 /// Liefert das Zeichen, wenn `text` aus genau einem Codepoint besteht.
@@ -863,8 +922,8 @@ mod tests {
     /// Vollständige v4_ua-Konfiguration als JSON, inklusive Transliteration.
     fn v4_json() -> serde_json::Value {
         serde_json::json!({
-            "symbols": "аб+",
-            "symbol_to_id": {"а": 0, "б": 1, "+": 2},
+            "symbols": "_~|аб+",
+            "symbol_to_id": {"а": 0, "б": 1, "+": 2, "|": 3, "~": 4, "_": 5},
             "speakers": {"mykyta": 0},
             "sample_rate": 48_000,
             "n_fft": 16,
@@ -983,6 +1042,49 @@ mod tests {
     }
 
     #[test]
+    fn rejects_zero_or_indivisible_attention_heads() {
+        let mut config = russian_config();
+        if let Some(bert) = &mut config.bert {
+            bert.num_attention_heads = 0;
+        }
+        let error = config
+            .take_stress(Path::new("config.json"), &HashMap::new())
+            .expect_err("num_attention_heads 0 muss scheitern")
+            .to_string();
+        assert!(error.contains("num_attention_heads 0"), "Fehler: {error}");
+
+        let mut config = russian_config();
+        if let Some(bert) = &mut config.bert {
+            bert.hidden_size = 5;
+            bert.num_attention_heads = 2;
+        }
+        let error = config
+            .take_stress(Path::new("config.json"), &HashMap::new())
+            .expect_err("nicht teilbare Heads müssen scheitern")
+            .to_string();
+        assert!(error.contains("nicht durch"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn rejects_missing_control_symbols() {
+        let value = serde_json::json!({
+            "symbols": "аб+",
+            "symbol_to_id": {"а": 0, "б": 1, "+": 2},
+            "speakers": {"baya": 0},
+            "sample_rate": 48000,
+            "n_fft": 16,
+            "hop_length": 4,
+            "win_length": 16,
+            "max_positions": 5000
+        });
+        let error = v4_from_json(&value)
+            .expect_err("fehlendes Steuerzeichen muss scheitern")
+            .to_string();
+        assert!(error.contains("Steuerzeichen"), "Fehler: {error}");
+        assert!(error.contains('|'), "Fehler: {error}");
+    }
+
+    #[test]
     fn russian_stress_requires_plus_symbol() {
         let mut config = russian_config();
         let error = config
@@ -1032,8 +1134,8 @@ mod tests {
 
     fn ext_alph_json() -> serde_json::Value {
         serde_json::json!({
-            "symbols": "|!+аб",
-            "symbol_to_id": {"|": 0, "!": 1, "+": 2, "а": 3, "б": 4},
+            "symbols": "|!+аб~",
+            "symbol_to_id": {"|": 0, "!": 1, "+": 2, "а": 3, "б": 4, "~": 5},
             "speakers": {"baya": 0},
             "sample_rate": 48_000,
             "n_fft": 16,

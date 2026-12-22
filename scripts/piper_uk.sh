@@ -53,10 +53,14 @@ Examples:
 Install (the model is not downloaded automatically, 109 MB):
   uv tool install piper-tts --python 3.13
   mkdir -p models/piper-tetiana
-  curl -fL -o models/piper-tetiana/tetiana.onnx \
-      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/main/tetiana.onnx
-  curl -fL -o models/piper-tetiana/tetiana.onnx.json \
-      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/main/tetiana.onnx.json
+  curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx \
+      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx
+  printf '%s  %s\n' 1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c \
+      models/piper-tetiana/tetiana.onnx | shasum -a 256 -c -
+  curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx.json \
+      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx.json
+  printf '%s  %s\n' 12de3568ea07f32b4ad922667b27c01ac3da9aeeb04f62a0036f9b32a2eb6aee \
+      models/piper-tetiana/tetiana.onnx.json | shasum -a 256 -c -
 
 Details: docs/piper-voice.md.
 EOF
@@ -134,9 +138,13 @@ The Piper voice is not installed. Download it once (109 MB):
 
   mkdir -p '$model_dir'
   curl -fL --retry 3 -o '$model_dir/tetiana.onnx' \\
-      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/main/tetiana.onnx
+      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx
+  printf '%s  %s\n' 1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c \\
+      '$model_dir/tetiana.onnx' | shasum -a 256 -c -
   curl -fL --retry 3 -o '$model_dir/tetiana.onnx.json' \\
-      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/main/tetiana.onnx.json
+      https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx.json
+  printf '%s  %s\n' 12de3568ea07f32b4ad922667b27c01ac3da9aeeb04f62a0036f9b32a2eb6aee \\
+      '$model_dir/tetiana.onnx.json' | shasum -a 256 -c -
 
 EOF
     exit 2

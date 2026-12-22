@@ -15,7 +15,13 @@ const OUTPUT_SAMPLE_RATE: u32 = 48_000;
 const COMBINING_ACUTE: char = '\u{0301}';
 const TEMP_ATTEMPTS: u32 = 32;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+const PIPER_REVISION: &str = "42be6e3f72a7c6042271236b94e48edffd1f0c63";
+const PIPER_ONNX_SHA256: &str = "1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c";
+const PIPER_CONFIG_SHA256: &str =
+    "12de3568ea07f32b4ad922667b27c01ac3da9aeeb04f62a0036f9b32a2eb6aee";
+const PIPER_MODEL_URL: &str = "https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve";
 
+#[derive(Debug)]
 struct ModelFiles {
     onnx: PathBuf,
     config: PathBuf,
@@ -57,17 +63,19 @@ fn validate_model(model_dir: &Path) -> Result<ModelFiles> {
     }
     if !missing.is_empty() {
         return Err(Error::Input(format!(
-            "Piper-Modell unvollständig in {}: {}\nLade es herunter (109 MB):\n  \
+            "Piper-Modell unvollständig in {}: {}\nLade es herunter (109 MB, Revision {PIPER_REVISION}):\n  \
              mkdir -p '{}'\n  \
-             curl -fL --retry 3 -o '{}' \
-             https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/main/tetiana.onnx\n  \
-             curl -fL --retry 3 -o '{}' \
-             https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/main/tetiana.onnx.json\n\
+             curl -fL --retry 3 -o '{}' {PIPER_MODEL_URL}/{PIPER_REVISION}/tetiana.onnx\n  \
+             printf '%s  %s\\n' {PIPER_ONNX_SHA256} '{}' | shasum -a 256 -c -\n  \
+             curl -fL --retry 3 -o '{}' {PIPER_MODEL_URL}/{PIPER_REVISION}/tetiana.onnx.json\n  \
+             printf '%s  %s\\n' {PIPER_CONFIG_SHA256} '{}' | shasum -a 256 -c -\n\
              Details: docs/piper-voice.md",
             model_dir.display(),
             missing.join(", "),
             model_dir.display(),
             onnx.display(),
+            onnx.display(),
+            config.display(),
             config.display()
         )));
     }
@@ -481,6 +489,28 @@ mod tests {
             Error::Input(message) => message,
             other => panic!("case {label}: expected input error, got {other}"),
         }
+    }
+
+    #[test]
+    fn missing_model_instructions_pin_revision_and_hashes() {
+        let dir = std::env::temp_dir().join("silero-piper-missing-model-test");
+        let error = validate_model(&dir)
+            .expect_err("fehlendes Modell muss scheitern")
+            .to_string();
+        assert!(error.contains(PIPER_REVISION), "Revision fehlt: {error}");
+        assert!(
+            error.contains(PIPER_ONNX_SHA256),
+            "ONNX-Hash fehlt: {error}"
+        );
+        assert!(
+            error.contains(PIPER_CONFIG_SHA256),
+            "Config-Hash fehlt: {error}"
+        );
+        assert!(!error.contains("/resolve/main/"), "ungepinnte URL: {error}");
+        assert!(
+            error.contains(&format!("{PIPER_MODEL_URL}/{PIPER_REVISION}/tetiana.onnx")),
+            "gepinnte ONNX-URL fehlt: {error}"
+        );
     }
 
     #[test]

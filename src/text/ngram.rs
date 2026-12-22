@@ -194,6 +194,7 @@ impl NgramEmbedding {
         count: usize,
         dim: usize,
     ) -> Result<Self> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let weights = tensor_vec(tensors, &format!("{prefix}.weight"))?;
         if weights.len() != count * dim {
             return Err(Error::model_msg(format!(

@@ -21,7 +21,7 @@ const MEL_CHANNELS: usize = 128;
 const PRENET_DIM: usize = 256;
 const ATTENTION_DIM: usize = 1024;
 const DECODER_DIM: usize = 1024;
-const MAX_DECODER_STEPS: usize = 1000;
+pub(crate) const MAX_DECODER_STEPS: usize = 1000;
 const GATE_THRESHOLD: f32 = 0.5;
 const BATCH_NORM_EPS: f64 = 1e-5;
 const PRENET_DROPOUT: f32 = 0.5;
@@ -338,7 +338,12 @@ impl Decoder {
         })
     }
 
-    fn forward(&self, memory: &Tensor, max_steps: usize, rng: &mut Rng) -> Result<(Tensor, usize)> {
+    fn forward(
+        &self,
+        memory: &Tensor,
+        max_steps: usize,
+        rng: &mut Rng,
+    ) -> Result<(Tensor, usize, bool)> {
         let batch = memory.dim(0)?;
         let frames = memory.dim(1)?;
         let processed_memory = self.attention.memory.forward(memory)?;
@@ -350,6 +355,7 @@ impl Decoder {
         let mut decoder_input = Tensor::zeros((batch, MEL_CHANNELS), DType::F32, &self.device)?;
         let mut mel_outputs = Vec::new();
         let mut mel_lengths = 0usize;
+        let mut exhausted_budget = true;
 
         for _ in 0..max_steps {
             let prenet = self.prenet.forward(&decoder_input, rng)?;
@@ -389,12 +395,13 @@ impl Decoder {
             mel_outputs.push(mel.clone());
             decoder_input = mel;
             if finished {
+                exhausted_budget = false;
                 break;
             }
         }
 
         let mel = Tensor::stack(&mel_outputs, 1)?.transpose(1, 2)?;
-        Ok((mel, mel_lengths))
+        Ok((mel, mel_lengths, exhausted_budget))
     }
 }
 
@@ -432,6 +439,8 @@ impl Postnet {
 pub(crate) struct Tacotron2Output {
     pub mel: Tensor,
     pub mel_lengths: usize,
+    /// `true`, wenn das Gate bis zum `MAX_DECODER_STEPS`-Limit nicht geschlossen hat.
+    pub hit_cap: bool,
 }
 
 /// Das vollständige Tacotron2-Modell.
@@ -476,8 +485,16 @@ impl Tacotron2 {
         let memory = self.encoder.forward(&embedded)?;
         let max_steps = (ids.len().saturating_mul(25) / 4).clamp(50, MAX_DECODER_STEPS);
         let mut rng = Rng::new(self.dropout_seed);
-        let (mel, mel_lengths) = self.decoder.forward(&memory, max_steps, &mut rng)?;
+        let (mel, mel_lengths, exhausted_budget) =
+            self.decoder.forward(&memory, max_steps, &mut rng)?;
+        // Das kleinere Budget (`ids.len() * 25 / 4`) ist der normale Stopppunkt
+        // des Ports; nur das harte 1000-Frame-Limit ist ein Fehler.
+        let hit_cap = exhausted_budget && max_steps == MAX_DECODER_STEPS;
         let mel = mel.add(&self.postnet.forward(&mel)?)?;
-        Ok(Tacotron2Output { mel, mel_lengths })
+        Ok(Tacotron2Output {
+            mel,
+            mel_lengths,
+            hit_cap,
+        })
     }
 }

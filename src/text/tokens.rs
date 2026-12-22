@@ -25,6 +25,17 @@ fn split_on(word: &[char], separator: char) -> Vec<Vec<char>> {
     parts
 }
 
+/// Grenzen des Wortteils in `clean`: vom ersten bis zum letzten Buchstaben.
+///
+/// Anführende/abschließende Satzzeichen wie `«»`, `…` oder ein angehängter
+/// Bindestrich bleiben außerhalb des Schlüssels; interne Apostrophe und
+/// Bindestriche gehören dazu.
+pub(crate) fn word_bounds(clean: &[char]) -> Option<(usize, usize)> {
+    let start = clean.iter().position(|ch| ch.is_alphabetic())?;
+    let end = clean.iter().rposition(|ch| ch.is_alphabetic())? + 1;
+    Some((start, end))
+}
+
 /// `word.split('-')`; alle Teile außer dem letzten behalten ihren Bindestrich.
 /// Das zweite Element ist `true` für den letzten Teil.
 pub(crate) fn hyphen_parts(word: &[char]) -> impl Iterator<Item = (Vec<char>, bool)> {

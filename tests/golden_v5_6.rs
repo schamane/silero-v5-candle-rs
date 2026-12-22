@@ -364,6 +364,60 @@ fn check_focus_goldens(model: &Silero) {
             );
         }
     }
+    let stages = model
+        .debug_stages("Да — *нет*", "baya")
+        .expect("Fokus nach Gedankenstrich");
+    assert_eq!(
+        stages.prepared.sentence.iter().collect::<String>(),
+        "да – нет",
+        "Gedankenstrich-Normalisierung"
+    );
+    let accented = model
+        .accent_text("Да — нет", "baya")
+        .expect("Akzentuierung ohne Markup");
+    let accented_chars: Vec<char> = accented.chars().collect();
+    let focus_start = accented_chars
+        .iter()
+        .position(|ch| *ch == 'н')
+        .expect("нет im akzentuierten Satz");
+    let token_count = accented_chars.len() + 2;
+    let expected: Vec<u32> = (0..token_count)
+        .map(|index| {
+            if index > focus_start && index + 1 < token_count {
+                3
+            } else {
+                0
+            }
+        })
+        .collect();
+    assert_eq!(
+        stages.focus_mask, expected,
+        "Fokus für Да — *нет* muss auf нет liegen"
+    );
+
+    let stages = model
+        .debug_stages("Цена 5 * 3 рубля", "baya")
+        .expect("isolierter Stern");
+    assert!(
+        stages.focus_mask.iter().all(|value| *value == 0),
+        "ein isolierter Stern darf keinen Fokus setzen: {:?}",
+        stages.focus_mask
+    );
+
+    let stages = model.debug_stages("*еще*", "baya").expect("Fokus mit ё");
+    assert_eq!(
+        stages.focus_mask.last().copied(),
+        Some(0),
+        "Fokus endet vor dem Tail"
+    );
+    assert!(
+        stages.focus_mask[..stages.focus_mask.len() - 1]
+            .iter()
+            .all(|value| *value == 3),
+        "Fokus auf *еще* darf durch ё nicht verloren gehen: {:?}",
+        stages.focus_mask
+    );
+
     let error = model
         .synthesize("**привет мир**", "baya")
         .expect_err("ungültiges Emphase-Markup muss fehlschlagen");

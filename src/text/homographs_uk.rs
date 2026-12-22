@@ -10,7 +10,7 @@
 //! Die Positionen sind 0-basierte Zeichenindizes in `Token::raw`, an denen der
 //! `+`-Marker eingefügt wird.
 
-use crate::text::tokens::Token;
+use crate::text::tokens::{Token, word_bounds};
 
 /// `true`, wenn `word` (klein geschrieben) ein Apostrophzeichen ist.
 fn is_apostrophe(ch: char) -> bool {
@@ -19,14 +19,14 @@ fn is_apostrophe(ch: char) -> bool {
 
 /// Vergleich eines Tokens mit einem Wort; typografische Apostrophe sind gleichwertig.
 fn word_is(token: &Token, word: &str) -> bool {
-    token.clean.len() == word.chars().count()
-        && token
-            .clean
-            .iter()
-            .zip(word.chars())
-            .all(|(actual, expected)| {
-                *actual == expected || (is_apostrophe(*actual) && is_apostrophe(expected))
-            })
+    let Some((start, end)) = word_bounds(&token.clean) else {
+        return false;
+    };
+    let clean = &token.clean[start..end];
+    clean.len() == word.chars().count()
+        && clean.iter().zip(word.chars()).all(|(actual, expected)| {
+            *actual == expected || (is_apostrophe(*actual) && is_apostrophe(expected))
+        })
 }
 
 /// Ein Nachbarwort in Richtung `direction` (+1 vorwärts, -1 rückwärts); Trenner
@@ -216,6 +216,7 @@ mod tests {
     #[test]
     fn punctuation_and_case_do_not_break_context() {
         assert_eq!(position("Старовинний, замок!", "замок"), Some(1));
+        assert_eq!(position("Старовинний «замок»", "замок"), Some(1));
         assert_eq!(position("Ці, книжки.", "книжки"), Some(5));
     }
 }

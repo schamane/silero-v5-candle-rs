@@ -1,7 +1,8 @@
 //! Textlängen-Grenzen für den `mykyta_v2`-Port: ein sehr kurzer und ein langer
 //! einzelner Chunk müssen endlich und auf 600.000 Samples begrenzt bleiben;
-//! `synthesize_text` muss exakt der Aneinanderreihung von `synthesize_chunks`
-//! entsprechen.
+//! `synthesize_text` teilt in 100-Zeichen-Chunks, kurze Sätze treffen nur das
+//! kleinere Decoder-Budget, und ein Treffer des 1000-Frame-Limits ist ein
+//! Fehler statt stiller Kürzung.
 //!
 //! Braucht `models/mykyta-v2` (nicht eingecheckt); ohne Modell wird übersprungen.
 #![cfg(feature = "test-util")]
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::path::Path;
 
 use candle_core::Device;
-use silero_v5_candle::{SAMPLE_RATE, Silero};
+use silero_v5_candle::{SAMPLE_RATE, Silero, split_chunks};
 
 const VOICE: &str = "mykyta";
 /// Obergrenze des Decoders: 1000 Frames × 600 Samples bei 48 kHz.
@@ -80,14 +81,76 @@ fn very_short_text_stays_bounded() {
 }
 
 #[test]
+fn short_phrases_do_not_trigger_the_cap_error() {
+    let Some(model) = load_model() else {
+        return;
+    };
+    for text in ["Добрий день!", "Ні, ні, ні.", "і співали пісень"] {
+        let audio = model
+            .synthesize(text, VOICE)
+            .unwrap_or_else(|error| panic!("{text:?}: {error}"));
+        assert_bounded(text, &audio);
+        let combined = model
+            .synthesize_text(text, VOICE)
+            .unwrap_or_else(|error| panic!("{text:?} (synthesize_text): {error}"));
+        assert_eq!(combined.len(), audio.len(), "{text:?}: Audio-Länge");
+    }
+    let combined = model
+        .synthesize_text("Добрий день! Ні, ні, ні. і співали пісень", VOICE)
+        .expect("mehrere kurze Sätze");
+    assert!(!combined.is_empty(), "kombinierte kurze Sätze");
+}
+
+#[test]
 fn long_single_chunk_stays_bounded() {
     let Some(model) = load_model() else {
         return;
     };
-    // 168 Codepoints: über der 140-Zeichen-Warnschwelle, aber ein einzelner Chunk.
+    // 168 Codepoints: über der 100-Zeichen-Chunkgrenze, aber `synthesize`
+    // reicht den Text absichtlich als einen Chunk ein.
     let text = "Я люблю носити воду. ".repeat(8);
     let audio = model.synthesize(&text, VOICE).expect("Synthese");
     assert_bounded("lang (168 Zeichen)", &audio);
+}
+
+#[test]
+fn long_unbroken_text_uses_small_mykyta_chunks() {
+    let Some(model) = load_model() else {
+        return;
+    };
+    // 380 Codepoints ohne Satzende: mit 400er-Grenze ein einzelner Chunk, der
+    // am 1000-Frame-Limit abgeschnitten würde; mit 100er-Grenze sind es vier.
+    let text = "Я люблю носити воду ".repeat(19);
+    let expected = split_chunks(&text, 100);
+    assert_eq!(expected.len(), 4, "380 Zeichen ergeben vier 100er-Chunks");
+    let parts: Vec<Vec<f32>> = model
+        .synthesize_chunks(&text, VOICE)
+        .collect::<Result<_, _>>()
+        .expect("Chunks synthetisieren");
+    assert_eq!(parts.len(), expected.len(), "mykyta-Chunkgrenze 100");
+    for (index, part) in parts.iter().enumerate() {
+        assert_bounded(&format!("Chunk {index}"), part);
+    }
+    let combined = model
+        .synthesize_text(&text, VOICE)
+        .expect("synthesize_text");
+    assert_eq!(combined.len(), parts.concat().len(), "Audio-Länge");
+}
+
+#[test]
+fn direct_long_chunk_reports_cap_instead_of_truncating() {
+    let Some(model) = load_model() else {
+        return;
+    };
+    let text = "Я люблю носити воду ".repeat(19);
+    let error = model
+        .synthesize(&text, VOICE)
+        .expect_err("direkter langer Chunk muss das Frame-Limit melden")
+        .to_string();
+    assert!(
+        error.contains("limit") || error.contains("frames"),
+        "unerwarteter Fehler: {error}"
+    );
 }
 
 #[test]

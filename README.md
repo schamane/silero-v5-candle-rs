@@ -103,11 +103,14 @@ pauses, no `speaker="random"`; `v5_6_ru` additionally accepts `*word*` focus and
 marks emphasis. Emphasis shifts the sentence's utterance-type IDs in the duration
 predictor by 6; the pitch predictor keeps the base types because its table has six
 rows. Malformed `**` markup fails with `Error::Input` (`invalid emphasis markup`).
- The markup is parsed before text normalization: `**слово**` becomes `*слово*`,
- all stars are removed from the model text, and the focus mask is reconstructed
- from the accentor output on the star-free text. Long text is chunked without
- cutting inside a `*слово*` or `**слово**` group, so the markup stays valid at
- every chunk boundary. Multi-sentence focus follows the
+The markup is parsed before text normalization: `**слово**` becomes `*слово*`,
+ all stars are removed from the model text, and the focus flags are carried
+ through the same normalization and the accentor output (dash mapping, `е`→`ё`,
+ and repeated words keep their positional focus). A star applies only to its own
+ whitespace-delimited word; a lone `*` between words focuses nothing. Long text
+ is chunked without cutting inside a `*слово*` or `**слово**` group shorter than
+ the limit; an overlong group is split into chunks with rebalanced markers, so
+ every chunk stays valid and within the limit. Multi-sentence focus follows the
  TorchScript package's per-sentence pitch window and neighbour-window duration
  refinement. Other packages keep the previous behavior and drop `*` as an
  unsupported character.
@@ -213,6 +216,12 @@ A small CLI writes a WAV:
 cargo run --release --bin silero -- --out out.wav --voice baya "Привет, как дела?"
 ```
 
+Options end at `--`; any other argument starting with `-` (for example an
+unknown `-o`) is rejected as an unknown option instead of being spoken. Regular
+output files are replaced atomically with their permissions preserved; symlinks
+stay intact and non-regular targets such as `/dev/null`, `/dev/stdout` or FIFOs
+are written directly.
+
 `examples/read_text.rs` reads a text file:
 
 ```sh
@@ -304,9 +313,13 @@ uv run scripts/export_simple_accentor.py models/silero-v5-cis-base-nostress
 `ext_alph`/normalization for matching voice prefixes; explicit `+` wins, and
 `load_reference*` skips them so the Python goldens stay unchanged. Unknown
 words follow the upstream per-language OOV rules (single vowel, `kat`/`bel`
-exceptions, otherwise the last vowel). The files are optional and not
-distributed with the repository; `has_accentor_for(voice)` reports the active
-language support.
+exceptions, otherwise the last vowel). Stress positions map back to the raw
+token, so leading quotes/brackets and Unicode lowercase expansions keep the `+`
+in place; apostrophe variants compare canonically, apostrophes around a word
+(`'справы'`) are treated as quotes rather than word characters, and a leading
+BOM is ignored.
+The files are optional and not distributed with the repository;
+`has_accentor_for(voice)` reports the active language support.
 
 ```sh
 cargo run --release --bin silero -- \
@@ -332,9 +345,11 @@ cargo run --release --bin silero -- --engine piper \
 The CLI `--engine piper` path takes `--piper BIN` (or `$PIPER_BIN`, default
 `piper`) and validates `DIR/tetiana.onnx` and `DIR/tetiana.onnx.json`; it converts
 `+` marks to combining acute accents, runs Piper as an external process without a
-shell, parses its 16-bit mono WAV and resamples to 48 kHz in pure Rust. The shell
-script remains available and uses `afconvert` when present. Install commands,
-licenses, the `make piper-uk` target and the 22050 Hz fallback are documented in
+shell, parses its 16-bit mono WAV and resamples to 48 kHz in pure Rust. Its
+download hint pins revision `42be6e3f72a7c6042271236b94e48edffd1f0c63` and
+prints SHA-256 checks for both files. The shell script remains available and uses
+`afconvert` when present. Install commands, licenses, the `make piper-uk` target
+and the 22050 Hz fallback are documented in
 [`docs/piper-voice.md`](docs/piper-voice.md).
 
 ### Experimental `v4_ua` export
@@ -391,7 +406,13 @@ deterministic; `scripts/mykyta_v2_golden.py` generates a reference with the
 same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.005146, tolerance
 1e-2); seed 176 was chosen after a final-pipeline listening comparison against
 the E7-D reference. The decoder is capped at `ids.len() * 25 / 4` frames
-(50–1000). In the 2026-12-16 benchmark with seed 176, warm CPU synthesis of the
+(50–1000); only reaching the 1000-frame cap returns `Error::Input` instead of
+silently truncating, while stopping at the smaller per-text budget stays silent.
+`synthesize_text` and `synthesize_chunks` split `mykyta_v2` at 100 codepoints.
+A dictionary entry adds at most one `+` per word and marked words need at
+least one separator between them, so 100 source codepoints yield at most 50
+marks and, with `.` and `~`, at most 152 symbols; `152 * 25 / 4 = 950` stays
+below 1000 decoder frames. In the 2026-12-16 benchmark with seed 176, warm CPU synthesis of the
 short input took 0.38 s (RTF 0.207) and warm Metal 0.19 s (RTF 0.104); the first
 Metal synthesis in a fresh process pays ~3.0 s load plus ~3.9 s shader
 compilation for 1.84 s of audio, so `DeviceChoice::Auto` stays on the CPU for
@@ -490,7 +511,7 @@ cargo test --release --test golden_cis        # Ukrainian sentence against the P
 cargo test --release --test golden_cis_nostress   # 2 CIS-base sentences + ext_alph golden against Python
 cargo test --release --test golden_v4              # v4_ua text frontend, parts loader, dictionary and 2 sentences
 cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder, dictionary, CPU/Metal smoke
-cargo test --release --test mykyta_lengths         # short/long bounds and chunk-boundary determinism
+cargo test --release --test mykyta_lengths         # 100-char chunking, short phrases, cap error, determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences
 cargo test --release --test accent_dictionary      # optional stress_dict.tsv + accent_text
 cargo test --release --test accentor_simple        # optional CIS vocab-<lang>.tsv accentors
@@ -503,6 +524,7 @@ make test                                         # all tests, release build (go
 make test-debug                                   # all tests, debug build (goldens skip)
 make check-linux                                  # cargo check --lib for Linux; skips if the target is not installed
 make check-wasm                                   # cargo check for the wasm workspace; skips if the target is missing
+make lint-wasm                                    # clippy for the wasm workspace; skips if the target is missing
 make audit                                        # cargo audit if installed; otherwise SKIP
 make lint-rust                                    # clippy, default, CPU and Accelerate paths
 make check                                        # lint + docs + Linux/wasm + audit + release tests
@@ -666,7 +688,10 @@ v4_ua, and that the first cold Metal synthesis pays the shader compilation and
 from byte buffers through `Silero::load_uk_from_parts` (v5),
 `Silero::load_v4_ua_from_parts` (v4) and `Silero::load_mykyta_v2_from_parts`
 (mykyta_v2), splits the text with `split_chunks`, and synthesizes one chunk per
-`next_chunk` call so a worker can yield between chunks.
+`next_chunk` call so a worker can yield between chunks. Chunks without
+speakable text are skipped, matching the native iterator. For `mykyta_v2`,
+`prepare` caps the requested chunk limit at 100 codepoints, matching the
+native chunking and keeping chunks below the decoder cap.
 
 For v5, the constructor takes config, acoustic, `istft_window.safetensors`,
 `accentor.safetensors` and `ngrams.txt`; `loadUkWithDictionary(config, acoustic,

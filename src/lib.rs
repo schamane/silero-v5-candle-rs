@@ -14,6 +14,7 @@ mod wav;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
@@ -28,7 +29,7 @@ use candle_nn::VarBuilder;
 use acoustic::forward::Acoustic;
 #[cfg(not(feature = "test-util"))]
 use acoustic::forward::AcousticOutput;
-use acoustic::tacotron2::Tacotron2;
+use acoustic::tacotron2::{MAX_DECODER_STEPS, Tacotron2};
 use config::{Architecture, Config, StressConfig};
 use error::{io_at, stage};
 use text::accentor::{AccentOptions, Accentor};
@@ -37,7 +38,10 @@ use text::homosolver::HomoSolver;
 use text::markup::{Markup, MarkupConditions, focus_mask, parse_markup};
 #[cfg(not(feature = "test-util"))]
 use text::normalize::PreparedText;
-use text::normalize::{normalize_ukrainian_input, prepare_text_input, prepare_text_input_lang};
+use text::normalize::{
+    normalize_ukrainian_input, prepare_marked_text_input, prepare_text_input,
+    prepare_text_input_lang,
+};
 use text::stress_dict::StressDictionary;
 use vocoder::convnext::Backbone;
 use vocoder::hifigan::HifiGan;
@@ -63,6 +67,14 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// Maximale Chunk-Länge in Codepoints; die Satzteilung folgt `SPEC-STE.md`
 /// (`split_chunks(text, 400)`) und hält Text unter den Positionsgrenzen von BERT und Akustik.
 pub const CHUNK_LIMIT: usize = 400;
+
+/// Chunk-Grenze für `mykyta_v2`: 100 Codepoints. Ein Wörterbuch-Eintrag setzt
+/// höchstens ein `+` je Wort, und zwischen zwei markierten Wörtern liegt
+/// mindestens ein Trennzeichen; bei 100 Quellzeichen sind das höchstens 50
+/// Marken. Mit Satzpunkt und `~` bleiben so höchstens `100 + 50 + 2 = 152`
+/// Symbole, also `152 * 25 / 4 = 950 < 1000` Decoder-Frames. Ein
+/// `synthesize_text`-Chunk erreicht das 1000-Frame-Limit daher nicht.
+const MYKYTA_CHUNK_LIMIT: usize = 100;
 
 /// Rechengerät für [`Silero::load`]: Metal, wenn ein Metal-Gerät existiert und ein
 /// kleiner GEMM gelingt, sonst CPU. Ohne das Feature `metal` oder außerhalb von macOS
@@ -315,6 +327,8 @@ struct Accented<'s> {
 struct SynthesisInput {
     prepared: PreparedText,
     markup: Option<Markup>,
+    /// Fokus-Flags je Zeichen von `prepared.sentence` (nur bei `v5_6`-Fokus).
+    focus_flags: Option<Vec<bool>>,
 }
 
 /// Obergrenze paralleler Chunks in [`Silero::synthesize_text`], unabhängig vom Backend.
@@ -421,6 +435,17 @@ pub struct Silero {
     device: Device,
 }
 
+/// Parst `SILERO_DEVICE`; ein nicht-UTF-8-Wert ist ein Eingabefehler, kein stilles `auto`.
+fn device_choice_from_env(value: Option<OsString>) -> Result<DeviceChoice> {
+    match value {
+        None => Ok(DeviceChoice::Auto),
+        Some(value) => value
+            .into_string()
+            .map_err(|_| Error::Input("SILERO_DEVICE ist kein gültiges UTF-8".into()))?
+            .parse(),
+    }
+}
+
 impl fmt::Debug for Silero {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Silero")
@@ -503,13 +528,10 @@ impl Silero {
     ///
     /// Gibt [`Error::Io`] zurück, wenn eine Datei nicht gelesen werden kann, und
     /// [`Error::Model`], wenn eine Datei fehlt, ungültig ist oder nicht zur Architektur
-    /// passt. [`Error::Input`] meldet einen ungültigen Wert in `SILERO_DEVICE` oder
-    /// `metal` ohne verfügbares Metal.
+    /// passt. [`Error::Input`] meldet einen ungültigen oder nicht-UTF-8-Wert in
+    /// `SILERO_DEVICE` oder `metal` ohne verfügbares Metal.
     pub fn load(dir: &Path) -> Result<Self> {
-        let choice = match std::env::var("SILERO_DEVICE") {
-            Ok(value) => value.parse()?,
-            Err(_) => DeviceChoice::Auto,
-        };
+        let choice = device_choice_from_env(std::env::var_os("SILERO_DEVICE"))?;
         Self::load_with_choice(dir, choice)
     }
 
@@ -521,16 +543,16 @@ impl Silero {
     /// Wie [`Silero::load`]; [`DeviceChoice::Metal`] gibt [`Error::Input`] zurück,
     /// wenn Metal nicht verfügbar ist.
     pub fn load_with_choice(dir: &Path, choice: DeviceChoice) -> Result<Self> {
-        let device = choice.resolve()?;
         // mykyta_v2: Der erste Metal-Lauf in einem frischen Prozess bezahlt die
         // Shader-Kompilierung (gemessen 3,0 s Laden + 3,9 s Synthese für 1,84 s
         // Audio); warm ist Metal schneller (0,19 s / 1,45 s / 5,94 s für kurz /
         // lang / Corpus, gemessen 2026-12-16). Nur die automatische Wahl weicht
-        // deshalb auf die CPU aus; ein explizites `metal` bleibt erhalten.
+        // deshalb auf die CPU aus; ein explizites `metal` bleibt erhalten. Die
+        // Prüfung steht vor `choice.resolve()`, damit Auto Metal nicht erst startet.
         let device = if choice == DeviceChoice::Auto && is_mykyta_v2(dir) {
             Device::Cpu
         } else {
-            device
+            choice.resolve()?
         };
         Self::load_impl(dir, &device, true)
     }
@@ -642,6 +664,7 @@ impl Silero {
                  use load_v4_ua_from_parts for v4_ua",
             ));
         }
+        let _metal = metal_guard(device);
         let vb = VarBuilder::from_buffered_safetensors(acoustic, DType::F32, device)
             .map_err(|e| Error::model("acoustic.safetensors", e))?;
         let acoustic = AcousticModel::FastPitch(
@@ -692,6 +715,7 @@ impl Silero {
                 "load_v4_ua_from_parts expects a v4_ua package",
             ));
         }
+        let _metal = metal_guard(device);
         let vb = VarBuilder::from_buffered_safetensors(acoustic, DType::F32, device)
             .map_err(|e| Error::model("acoustic.safetensors", e))?;
         let acoustic = AcousticModel::FastPitch(
@@ -732,6 +756,7 @@ impl Silero {
                 "load_mykyta_v2_from_parts expects a mykyta_v2 package",
             ));
         }
+        let _metal = metal_guard(device);
         let vb = VarBuilder::from_buffered_safetensors(acoustic, DType::F32, device)
             .map_err(|e| Error::model("acoustic.safetensors", e))?;
         let acoustic = AcousticModel::Tacotron2(
@@ -762,6 +787,7 @@ impl Silero {
 
         let weights = dir.join("acoustic.safetensors");
         let weights_bytes = std::fs::read(&weights).map_err(io_at(weights.clone()))?;
+        let _metal = metal_guard(device);
         let vb = VarBuilder::from_buffered_safetensors(weights_bytes, DType::F32, device)
             .map_err(|e| Error::model(weights.display().to_string(), e))?;
         let acoustic = match config.architecture() {
@@ -873,13 +899,27 @@ impl Silero {
         let normalized = normalized.as_ref();
         if self.supports_focus() {
             let markup = parse_markup(normalized)?;
-            let prepared = self.prepare_text_normalized(&markup.clear, voice);
-            let markup = markup.has_focus.then_some(markup);
-            Ok(SynthesisInput { prepared, markup })
+            if markup.has_focus {
+                let lang = voice.and_then(|voice| voice.split('_').next());
+                let (prepared, focus_flags) =
+                    prepare_marked_text_input(&self.config, &markup.original, lang);
+                Ok(SynthesisInput {
+                    prepared,
+                    markup: Some(markup),
+                    focus_flags: Some(focus_flags),
+                })
+            } else {
+                Ok(SynthesisInput {
+                    prepared: self.prepare_text_normalized(&markup.clear, voice),
+                    markup: None,
+                    focus_flags: None,
+                })
+            }
         } else {
             Ok(SynthesisInput {
                 prepared: self.prepare_text_normalized(normalized, voice),
                 markup: None,
+                focus_flags: None,
             })
         }
     }
@@ -994,8 +1034,10 @@ impl Silero {
     ///
     /// # Errors
     ///
-    /// Gibt [`Error::Input`] zurück, wenn der Text keine sprechbaren Zeichen enthält oder
-    /// `voice` unbekannt ist, und [`Error::Pipeline`], wenn eine Stufe fehlschlägt.
+    /// Gibt [`Error::Input`] zurück, wenn der Text keine sprechbaren Zeichen enthält,
+    /// `voice` unbekannt ist oder ein `mykyta_v2`-Chunk das 1000-Frame-Decoder-Limit
+    /// erreicht (dann wird nicht still gekürzt), und [`Error::Pipeline`], wenn eine
+    /// Stufe fehlschlägt.
     pub fn synthesize(&self, text: &str, voice: &str) -> Result<Vec<f32>> {
         let input = self.prepare_synthesis(text, Some(voice))?;
         if !input.prepared.has_text {
@@ -1005,8 +1047,9 @@ impl Silero {
     }
 
     /// Synthetisiert beliebig langen Text lazy: zerlegt ihn in Chunks von höchstens
-    /// [`CHUNK_LIMIT`] Codepoints und liefert pro Chunk mit sprechbaren Zeichen ein
-    /// Audio-Stück, der Reihe nach und nacheinander berechnet. So lässt sich streamen.
+    /// [`CHUNK_LIMIT`] Codepoints (`mykyta_v2`: höchstens 100) und liefert pro Chunk
+    /// mit sprechbaren Zeichen ein Audio-Stück, der Reihe nach und nacheinander
+    /// berechnet. So lässt sich streamen.
     ///
     /// Eine unbekannte Stimme erscheint als einziges Element `Err(`[`Error::Input`]`)`,
     /// bevor ein Chunk berechnet wird. Text ohne sprechbare Zeichen liefert keine Elemente.
@@ -1031,7 +1074,8 @@ impl Silero {
     }
 
     /// Synthetisiert beliebig langen Text: zerlegt ihn in Chunks von höchstens
-    /// [`CHUNK_LIMIT`] Codepoints und hängt die Audiodaten ohne Pausen aneinander.
+    /// [`CHUNK_LIMIT`] Codepoints (`mykyta_v2`: höchstens 100) und hängt die
+    /// Audiodaten ohne Pausen aneinander.
     ///
     /// Auf CPU und Metal laufen mehrere Chunks parallel (höchstens
     /// [`MAX_PARALLEL_CHUNKS`] Threads). Auf Metal sind die GPU-Kernel in der
@@ -1042,9 +1086,10 @@ impl Silero {
     /// # Errors
     ///
     /// Gibt einen Fehler zurück, wenn ein Chunk nicht synthetisiert werden kann
-    /// ([`Error::Input`] oder [`Error::Pipeline`]), oder wenn der Text keine sprechbaren
-    /// Zeichen enthält ([`Error::Input`]). Scheitern mehrere Chunks parallel, ist
-    /// unbestimmt, welcher Fehler zurückkommt.
+    /// ([`Error::Input`] oder [`Error::Pipeline`]), wenn der Text keine sprechbaren
+    /// Zeichen enthält ([`Error::Input`]) oder wenn ein `mykyta_v2`-Decoder das
+    /// 1000-Frame-Limit erreicht ([`Error::Input`]). Scheitern mehrere Chunks
+    /// parallel, ist unbestimmt, welcher Fehler zurückkommt.
     pub fn synthesize_text(&self, text: &str, voice: &str) -> Result<Vec<f32>> {
         let voice_name = voice;
         let voice = self.resolve_voice(voice)?;
@@ -1086,10 +1131,15 @@ impl Silero {
     /// Zeichen entfallen. Bei `v5_6` bleibt eine Fokus-/Emphase-Gruppe in einem
     /// Chunk, damit das Markup nicht am Chunk-Rand zerteilt wird.
     fn prepared_chunks(&self, text: &str, voice: Option<&str>) -> Result<Vec<SynthesisInput>> {
-        let chunks = if self.supports_focus() {
-            text::markup::split_chunks_markup(text, CHUNK_LIMIT)
+        let limit = if self.config.architecture() == Architecture::MykytaV2 {
+            MYKYTA_CHUNK_LIMIT
         } else {
-            split_chunks(text, CHUNK_LIMIT)
+            CHUNK_LIMIT
+        };
+        let chunks = if self.supports_focus() {
+            text::markup::split_chunks_markup(text, limit)
+        } else {
+            split_chunks(text, limit)
         };
         chunks
             .iter()
@@ -1197,7 +1247,7 @@ impl Silero {
 
     /// mykyta_v2: Tacotron2 und der 48-kHz-Vocoder unter der Metal-Sperre.
     fn run_mykyta_v2(&self, vocoder: &HifiGanV2, ids: &[u32]) -> Result<Vec<f32>> {
-        let (audio, mel_lengths) = {
+        let (audio, mel_lengths, hit_cap) = {
             let _metal = metal_guard(&self.device);
             let output = match &self.acoustic {
                 AcousticModel::Tacotron2(model) => model.forward(ids).map_err(stage("akustik"))?,
@@ -1214,8 +1264,13 @@ impl Silero {
                 .map_err(stage("vocoder"))?
                 .to_vec1::<f32>()
                 .map_err(stage("vocoder"))?;
-            (audio, output.mel_lengths)
+            (audio, output.mel_lengths, output.hit_cap)
         };
+        if hit_cap {
+            return Err(Error::Input(format!(
+                "mykyta_v2: decoder limit of {MAX_DECODER_STEPS} frames reached; split the text into shorter chunks"
+            )));
+        }
         // Ein Mel-Frame entspricht 600 Samples bei 48 kHz; das Paket trimmt die
         // Ausgabe auf `mel_lengths * 600`.
         let mut audio = audio;
@@ -1228,15 +1283,13 @@ impl Silero {
         &self,
         input: &SynthesisInput,
         ids: &[u32],
-        voice: Voice,
+        accented: &[char],
     ) -> Result<Option<MarkupConditions>> {
         let Some(markup) = &input.markup else {
             return Ok(None);
         };
-        let raw: Vec<char> = markup.clear.chars().collect();
-        let focus_accented = self.accent(&raw, voice)?;
-        let focus_text: String = focus_accented.accented.iter().collect();
-        let focus_ids = focus_mask(&self.config, &markup.original, &focus_text, ids.len());
+        let focus_flags = input.focus_flags.as_deref().unwrap_or(&[]);
+        let focus_ids = focus_mask(&input.prepared.sentence, focus_flags, accented, ids.len());
         let tokens = self.config.tokens_for_ids(ids)?;
         Ok(Some(MarkupConditions::build(&tokens, focus_ids, markup)))
     }
@@ -1247,11 +1300,9 @@ impl Silero {
         if !input.prepared.has_text {
             return Err(Error::Input("text is empty".into()));
         }
-        let ids = {
-            let accented = self.accent(&input.prepared.sentence, voice)?;
-            self.config.sequence(&accented.accented)?
-        };
-        let conditions = self.markup_conditions(input, &ids, voice)?;
+        let accented = self.accent(&input.prepared.sentence, voice)?;
+        let ids = self.config.sequence(&accented.accented)?;
+        let conditions = self.markup_conditions(input, &ids, &accented.accented)?;
         match &self.vocoder {
             VocoderModel::V4(vocoder) => self.run_v4(vocoder, &ids, voice),
             VocoderModel::V5(vocoder) => self.run_v5(vocoder, &ids, voice, conditions.as_ref()),
@@ -1294,7 +1345,7 @@ impl Silero {
         let Accented { homo, accented } = self.accent(&input.prepared.sentence, voice)?;
         let (homo, accented) = (homo.into_owned(), accented.into_owned());
         let ids = self.config.sequence(&accented)?;
-        let conditions = self.markup_conditions(&input, &ids, voice)?;
+        let conditions = self.markup_conditions(&input, &ids, &accented)?;
         let (focus_mask, type_ids) = conditions
             .as_ref()
             .map(|conditions| (conditions.focus_ids.clone(), conditions.type_ids.clone()))
@@ -1410,8 +1461,8 @@ mod tests {
     }
 
     const V5_PARTS_CONFIG: &str = r#"{
-        "symbols": "аб",
-        "symbol_to_id": {"а": 0, "б": 1},
+        "symbols": "|~аб",
+        "symbol_to_id": {"|": 0, "~": 1, "а": 2, "б": 3},
         "speakers": {"baya": 0},
         "sample_rate": 48000,
         "n_fft": 16,
@@ -1421,8 +1472,8 @@ mod tests {
     }"#;
 
     const V4_PARTS_CONFIG: &str = r#"{
-        "symbols": "аб+",
-        "symbol_to_id": {"а": 0, "б": 1, "+": 2},
+        "symbols": "_~|аб+",
+        "symbol_to_id": {"а": 0, "б": 1, "+": 2, "|": 3, "~": 4, "_": 5},
         "speakers": {"mykyta": 0},
         "sample_rate": 48000,
         "n_fft": 16,
@@ -1433,6 +1484,21 @@ mod tests {
         "source_symbols": "_~|аб+",
         "transliteration": {"а": "а", "б": "б"}
     }"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_device_env_is_an_input_error() {
+        use std::os::unix::ffi::OsStringExt;
+        let value = OsString::from_vec(vec![b'c', b'p', b'u', 0xff]);
+        let error = device_choice_from_env(Some(value))
+            .expect_err("nicht-UTF-8 muss ein Fehler sein")
+            .to_string();
+        assert!(error.contains("SILERO_DEVICE"), "Fehler: {error}");
+        assert!(matches!(
+            device_choice_from_env(None),
+            Ok(DeviceChoice::Auto)
+        ));
+    }
 
     #[test]
     fn parts_loaders_reject_the_other_architecture() {
