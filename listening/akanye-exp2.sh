@@ -24,14 +24,7 @@ text_none='Я люблю носити холодну воду.'
 [[ -f "$model/config.json" ]] || { echo "fehlt: $model/config.json" >&2; exit 1; }
 [[ -f "$model/acoustic.safetensors" ]] || { echo "fehlt: $model/acoustic.safetensors" >&2; exit 1; }
 
-if [[ ! -x "$bin" ]]; then
-    cargo build --release --bin silero
-fi
-
-if [[ ! -x "$bin" ]]; then
-    echo "FEHLER: $bin fehlt" >&2
-    exit 1
-fi
+cargo build --release --bin silero
 
 # Saubere, wiederholbare Zielordner; v4 ohne optionales stress_dict.tsv.
 rm -rf "$tmp" "$blind"

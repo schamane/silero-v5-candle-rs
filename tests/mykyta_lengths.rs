@@ -1,8 +1,8 @@
 //! Textlängen-Grenzen für den `mykyta_v2`-Port: ein sehr kurzer und ein langer
 //! einzelner Chunk müssen endlich und auf 600.000 Samples begrenzt bleiben;
-//! `synthesize_text` teilt in 100-Zeichen-Chunks, kurze Sätze treffen nur das
-//! kleinere Decoder-Budget, und ein Treffer des 1000-Frame-Limits ist ein
-//! Fehler statt stiller Kürzung.
+//! `synthesize_text` teilt in 100-Zeichen-Chunks, kurze Sätze laufen bis zum
+//! Gate-Schluss statt an einem kleineren Budget abzuschneiden, und ein Treffer
+//! des 1000-Frame-Limits ist ein Fehler statt stiller Kürzung.
 //!
 //! Braucht `models/mykyta-v2` (nicht eingecheckt); ohne Modell wird übersprungen.
 #![cfg(feature = "test-util")]
@@ -56,6 +56,26 @@ fn load_model() -> Option<Silero> {
     Some(Silero::load_with_device(&dir, &Device::Cpu).expect("mykyta_v2-Modell lädt"))
 }
 
+fn rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32).sqrt()
+}
+
+/// Ein natürlich beendetes Wort klingt am Ende aus; ein Budgetschnitt endet
+/// mitten in lauter Sprache.
+fn assert_quiet_tail(label: &str, audio: &[f32]) {
+    let tail_len = (SAMPLE_RATE as usize / 20).min(audio.len());
+    let tail = &audio[audio.len() - tail_len..];
+    let overall = rms(audio).max(f32::EPSILON);
+    let tail_rms = rms(tail);
+    assert!(
+        tail_rms < overall * 0.2,
+        "{label}: letzte 50 ms sind zu laut ({tail_rms:.1} vs. {overall:.1}); abgeschnitten?"
+    );
+}
+
 fn assert_bounded(label: &str, audio: &[f32]) {
     assert!(!audio.is_empty(), "{label}: Audio ist leer");
     assert!(
@@ -78,6 +98,7 @@ fn very_short_text_stays_bounded() {
     };
     let audio = model.synthesize("Я.", VOICE).expect("Synthese");
     assert_bounded("kurz (Я.)", &audio);
+    assert_quiet_tail("kurz (Я.)", &audio);
 }
 
 #[test]
@@ -85,11 +106,17 @@ fn short_phrases_do_not_trigger_the_cap_error() {
     let Some(model) = load_model() else {
         return;
     };
-    for text in ["Добрий день!", "Ні, ні, ні.", "і співали пісень"] {
+    for text in [
+        "Так, так, так.",
+        "Ні, ні, ні.",
+        "Добрий день!",
+        "і співали пісень",
+    ] {
         let audio = model
             .synthesize(text, VOICE)
             .unwrap_or_else(|error| panic!("{text:?}: {error}"));
         assert_bounded(text, &audio);
+        assert_quiet_tail(text, &audio);
         let combined = model
             .synthesize_text(text, VOICE)
             .unwrap_or_else(|error| panic!("{text:?} (synthesize_text): {error}"));
@@ -119,7 +146,7 @@ fn long_unbroken_text_uses_small_mykyta_chunks() {
         return;
     };
     // 380 Codepoints ohne Satzende: mit 400er-Grenze ein einzelner Chunk, der
-    // am 1000-Frame-Limit abgeschnitten würde; mit 100er-Grenze sind es vier.
+    // am 1000-Frame-Limit abgebrochen würde; mit 100er-Grenze sind es vier.
     let text = "Я люблю носити воду ".repeat(19);
     let expected = split_chunks(&text, 100);
     assert_eq!(expected.len(), 4, "380 Zeichen ergeben vier 100er-Chunks");

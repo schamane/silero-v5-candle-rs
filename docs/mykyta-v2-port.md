@@ -43,8 +43,9 @@ laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
 - Metal: funktioniert; der Smoke-Test `mykyta_v2_metal_matches_cpu` vergleicht
   CPU und Metal und liegt mit Seed 176 bei max. **4,59e-3** (88.200 Samples,
   1e-2-Toleranz).
-- Längen: `tests/mykyta_lengths.rs` prüft `Я.` (24.000 Samples), einen einzelnen
-  Chunk mit 168 Zeichen (297.600 Samples, Deckel 600.000) und die bitgleiche
+- Längen: `tests/mykyta_lengths.rs` prüft `Я.` (24.000 Samples), kurze Sätze mit
+  leisem Ausklang statt Budgetschnitt, einen einzelnen Chunk mit 168 Zeichen
+  (297.600 Samples, Deckel 600.000), die 100-Zeichen-Chunkung und die bitgleiche
   Übereinstimmung von `synthesize_text` mit der Aneinanderreihung von
   `synthesize_chunks`.
 - Wörterbuch: Ein optionales `stress_dict.tsv` im Modellverzeichnis wird vor
@@ -58,9 +59,9 @@ laufen end-to-end. v4_ua bleibt als Akanye-Referenz.
   Wörterbuchlesart. Tests: `mykyta_v2_file_dictionary_is_loaded_automatically`
   (nur wenn die Datei existiert) und
   `mykyta_v2_attached_dictionary_stresses_known_words`.
-- Tests: `cargo test --release --test golden_mykyta_v2` → 4 bestanden
+- Tests: `cargo test --release --test golden_mykyta_v2` → 6 bestanden
   (Golden-Diff 0,005146; Metal max. 4,59e-3; Wörterbuch, Toleranz 1e-2).
-  `cargo test --release --test mykyta_lengths` → 3 bestanden in 13,1 s.
+  `cargo test --release --test mykyta_lengths` → 6 bestanden.
 - UK-Hard-Suite mit Wörterbuch: **60/60** (ohne Wörterbuch 46/60);
   `tests/stress_hard.rs::mykyta_hard_suite_keeps_60_of_60_with_dictionary`.
   Der Fall `автобус` akzeptiert zusätzlich die Wiktionary-Variante `авт+обус`.
@@ -77,11 +78,12 @@ Das TorchScript-Prenet ruft `functional.dropout(..., training=True)` hart auf,
 auch in `eval()`. Ohne Dropout wird die Gate-Schleife degeneriert (kein
 verständliches Audio); mit dem Paket-Dropout ist die Ausgabe stochastisch. Der
 Rust-Port ersetzt den Dropout durch eine feste xorshift64*-Maskenfolge (Seed
-176) und ist damit deterministisch. Die Decoder-Länge wird auf
-`ids.len() * 25 / 4` Frames begrenzt (min. 50, max. 1000); für den Testtext ist
-das der Deckel bei 150 Frames, Seed 176 stoppt nach 148 Frames (147
-ausgeliefert). Das Gate stoppt früher, wenn es über 0,5 steigt; das Paket trimmt
-die Ausgabe auf `mel_lengths * 600` Samples.
+176) und ist damit deterministisch. Der Decoder läuft bis das Gate über 0,5
+steigt oder der Paketdeckel `tacotron2.max_decoder_steps = 1000` Frames
+erreicht ist; für den Testtext stoppt Seed 176 nach 148 Frames (147
+ausgeliefert). Ein Treffer des 1000-Frame-Limit ist ein Fehler statt stiller
+Kürzung; kurze Sätze laufen bis zum Gate-Schluss und klingen aus. Das Paket
+trimmt die Ausgabe auf `mel_lengths * 600` Samples.
 
 ## Architektur
 
@@ -170,8 +172,9 @@ und `pqmf_layer.H` sind der 8/16/24-kHz-Zweig und können entfallen.
   0,104 warm auf Metal); ein kalter Metal-Start kompiliert die Shader, deshalb
   bleibt `DeviceChoice::Auto` auf der CPU. WASM ist über `loadV2` möglich, aber
   wegen der Paketgröße kein Standardpfad.
-- Die Frame-Obergrenze `ids.len() * 25 / 4` ist eine Heuristik; kurze und lange
-  Texte sind jetzt durch `tests/mykyta_lengths.rs` abgedeckt.
+- Die Frame-Obergrenze von 1000 Frames ist der Paketdeckel; kurze Sätze enden am
+  Gate, lange Texte und der Cap-Fehler sind durch `tests/mykyta_lengths.rs`
+  abgedeckt.
 - BatchNorm/LSTM-Numerik auf Metal weicht von der CPU ab; der Smoke-Test hält
   die Abweichung unter 1e-2 (Seed 176: gemessen max. 4,59e-3).
 - 130 MiB Paketgröße; Ladezeit und Speicherbedarf bleiben entsprechend hoch.

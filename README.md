@@ -218,9 +218,12 @@ cargo run --release --bin silero -- --out out.wav --voice baya "Привет, к
 
 Options end at `--`; any other argument starting with `-` (for example an
 unknown `-o`) is rejected as an unknown option instead of being spoken. Regular
-output files are replaced atomically with their permissions preserved; symlinks
-stay intact and non-regular targets such as `/dev/null`, `/dev/stdout` or FIFOs
-are written directly.
+output files are replaced atomically with their permissions preserved. If a
+temporary file cannot be created because of permissions or a read-only
+filesystem, writable hard-linked files and files in a read-only directory are
+written directly; any other temporary-file error is returned without truncating
+the existing file. Symlinks stay intact and non-regular targets such as
+`/dev/null`, `/dev/stdout` or FIFOs are written directly.
 
 `examples/read_text.rs` reads a text file:
 
@@ -316,8 +319,8 @@ words follow the upstream per-language OOV rules (single vowel, `kat`/`bel`
 exceptions, otherwise the last vowel). Stress positions map back to the raw
 token, so leading quotes/brackets and Unicode lowercase expansions keep the `+`
 in place; apostrophe variants compare canonically, apostrophes around a word
-(`'справы'`) are treated as quotes rather than word characters, and a leading
-BOM is ignored.
+(`'справы'`) are treated as quotes only when the full token is not a vocabulary
+entry, so words ending in `'` (`tog'`) match, and a leading BOM is ignored.
 The files are optional and not distributed with the repository;
 `has_accentor_for(voice)` reports the active language support.
 
@@ -346,10 +349,11 @@ The CLI `--engine piper` path takes `--piper BIN` (or `$PIPER_BIN`, default
 `piper`) and validates `DIR/tetiana.onnx` and `DIR/tetiana.onnx.json`; it converts
 `+` marks to combining acute accents, runs Piper as an external process without a
 shell, parses its 16-bit mono WAV and resamples to 48 kHz in pure Rust. Its
-download hint pins revision `42be6e3f72a7c6042271236b94e48edffd1f0c63` and
-prints SHA-256 checks for both files. The shell script remains available and uses
-`afconvert` when present. Install commands, licenses, the `make piper-uk` target
-and the 22050 Hz fallback are documented in
+download hint pins revision `42be6e3f72a7c6042271236b94e48edffd1f0c63`, downloads
+both files as `.part`, prints SHA-256 checks, and moves them into place only
+after verification. The shell script remains available and requires `afconvert`;
+without it, it exits non-zero and points to `silero --engine piper`. Install
+commands, licenses and the `make piper-uk` target are documented in
 [`docs/piper-voice.md`](docs/piper-voice.md).
 
 ### Experimental `v4_ua` export
@@ -405,14 +409,12 @@ replaces it with a fixed xorshift64* mask sequence (seed 176), so the output is
 deterministic; `scripts/mykyta_v2_golden.py` generates a reference with the
 same masks and `tests/golden_mykyta_v2.rs` compares it (max 0.005146, tolerance
 1e-2); seed 176 was chosen after a final-pipeline listening comparison against
-the E7-D reference. The decoder is capped at `ids.len() * 25 / 4` frames
-(50–1000); only reaching the 1000-frame cap returns `Error::Input` instead of
-silently truncating, while stopping at the smaller per-text budget stays silent.
+the E7-D reference. The decoder runs until the sigmoid gate closes or the
+package's `tacotron2.max_decoder_steps` limit of 1000 frames; reaching the
+1000-frame cap returns `Error::Input` instead of silently truncating, while
+short phrases stop at the gate with their natural quiet ending.
 `synthesize_text` and `synthesize_chunks` split `mykyta_v2` at 100 codepoints.
-A dictionary entry adds at most one `+` per word and marked words need at
-least one separator between them, so 100 source codepoints yield at most 50
-marks and, with `.` and `~`, at most 152 symbols; `152 * 25 / 4 = 950` stays
-below 1000 decoder frames. In the 2026-12-16 benchmark with seed 176, warm CPU synthesis of the
+In the 2026-12-16 benchmark with seed 176, warm CPU synthesis of the
 short input took 0.38 s (RTF 0.207) and warm Metal 0.19 s (RTF 0.104); the first
 Metal synthesis in a fresh process pays ~3.0 s load plus ~3.9 s shader
 compilation for 1.84 s of audio, so `DeviceChoice::Auto` stays on the CPU for
@@ -511,7 +513,7 @@ cargo test --release --test golden_cis        # Ukrainian sentence against the P
 cargo test --release --test golden_cis_nostress   # 2 CIS-base sentences + ext_alph golden against Python
 cargo test --release --test golden_v4              # v4_ua text frontend, parts loader, dictionary and 2 sentences
 cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder, dictionary, CPU/Metal smoke
-cargo test --release --test mykyta_lengths         # 100-char chunking, short phrases, cap error, determinism
+cargo test --release --test mykyta_lengths         # 100-char chunking, quiet short phrases, cap error, determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences
 cargo test --release --test accent_dictionary      # optional stress_dict.tsv + accent_text
 cargo test --release --test accentor_simple        # optional CIS vocab-<lang>.tsv accentors
@@ -525,9 +527,10 @@ make test-debug                                   # all tests, debug build (gold
 make check-linux                                  # cargo check --lib for Linux; skips if the target is not installed
 make check-wasm                                   # cargo check for the wasm workspace; skips if the target is missing
 make lint-wasm                                    # clippy for the wasm workspace; skips if the target is missing
+make test-wasm                                    # host unit tests for the wasm workspace
 make audit                                        # cargo audit if installed; otherwise SKIP
 make lint-rust                                    # clippy, default, CPU and Accelerate paths
-make check                                        # lint + docs + Linux/wasm + audit + release tests
+make check                                        # lint + docs + Linux/wasm + wasm tests + audit + release tests
 ```
 
 Set `SILERO_REQUIRE_GOLDEN=1` to fail instead of skipping when the model is missing, and to make a debug build fail instead of skipping the golden test. Golden tests run on the default device (Metal on macOS); `--no-default-features` pins the CPU path; `--features accelerate` runs the CPU path through Apple's BLAS. Compare the runs before changing tolerances. The golden test files are gated with `#![cfg(feature = "test-util")]`; the repository enables the feature through its self dev-dependency, while a published crate lets Cargo drop that path-only dependency, so use `--features test-util` there.
@@ -688,10 +691,12 @@ v4_ua, and that the first cold Metal synthesis pays the shader compilation and
 from byte buffers through `Silero::load_uk_from_parts` (v5),
 `Silero::load_v4_ua_from_parts` (v4) and `Silero::load_mykyta_v2_from_parts`
 (mykyta_v2), splits the text with `split_chunks`, and synthesizes one chunk per
-`next_chunk` call so a worker can yield between chunks. Chunks without
-speakable text are skipped, matching the native iterator. For `mykyta_v2`,
-`prepare` caps the requested chunk limit at 100 codepoints, matching the
-native chunking and keeping chunks below the decoder cap.
+`next_chunk` call so a worker can yield between chunks. `prepare` filters out
+chunks without speakable text using the model alphabet, so its chunk count
+matches the chunks `next_chunk` yields; for Ukrainian voices it accounts for
+Ukrainian input normalization, so a chunk such as `I.` (Latin `I` becoming
+`І`) is kept. For `mykyta_v2`, `prepare` caps the requested chunk limit at 100
+codepoints, matching the native chunking.
 
 For v5, the constructor takes config, acoustic, `istft_window.safetensors`,
 `accentor.safetensors` and `ngrams.txt`; `loadUkWithDictionary(config, acoustic,

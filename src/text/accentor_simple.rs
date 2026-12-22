@@ -374,6 +374,23 @@ fn push_word(out: &mut String, word: &str, vocab: &Vocab, ignored: &[&str]) {
 
 fn push_token(out: &mut String, token: &str, vocab: &Vocab, ignored: &[&str]) {
     let (clean_chars, clean_to_raw) = clean_with_map(token, vocab.language);
+    let have_stress = token.chars().any(|ch| ch == '+');
+    if have_stress {
+        out.push_str(token);
+        return;
+    }
+    // Wörter wie `tog'` (uzb_lat) enden auf einem Wortzeichen-Apostroph.
+    // Deshalb zuerst die vollständige Form prüfen; Anführungszeichen am Rand
+    // (`'word'`) fallen erst danach auf die getrimmte Form zurück.
+    let full: String = clean_chars.iter().collect();
+    if !full.is_empty()
+        && !ignored.iter().any(|word| *word == full)
+        && let Some(&position) = vocab.positions.get(&full)
+    {
+        let raw_position = clean_to_raw.get(position).copied();
+        push_stressed(out, token, raw_position);
+        return;
+    }
     // Apostrophe am Wortrand sind Anführungszeichen, keine Wortzeichen;
     // interne Apostrophe (`аб'ект`) bleiben für den Wörterbuchvergleich.
     let leading = clean_chars
@@ -390,8 +407,7 @@ fn push_token(out: &mut String, token: &str, vocab: &Vocab, ignored: &[&str]) {
     let clean_to_raw = &clean_to_raw[leading..end];
     let clean: String = clean_chars.iter().collect();
     let need = !clean.is_empty() && !ignored.iter().any(|word| *word == clean);
-    let have_stress = token.chars().any(|ch| ch == '+');
-    if !need || have_stress {
+    if !need {
         out.push_str(token);
         return;
     }
@@ -560,6 +576,26 @@ mod tests {
         assert_eq!(
             selected.language.code, "aze_cyr",
             "Apostroph darf nicht die lateinische Variante wählen"
+        );
+    }
+
+    #[test]
+    fn trailing_apostrophe_matches_vocab_while_quotes_still_trim() {
+        let uzb = SimpleAccentor::from_vocab("uzb_lat", "tog'\t1\n");
+        assert_eq!(
+            uzb.accent("tog'", "uzb_anora"),
+            Some("t+og'".to_owned()),
+            "Wortzeichen-Apostroph am Wortende muss den Eintrag treffen"
+        );
+        let aze = SimpleAccentor::from_vocab("aze_lat", "salam\t3\n");
+        assert_eq!(
+            aze.accent("'salam'", "aze_gamat"),
+            Some("'sal+am'".to_owned()),
+            "Anführungszeichen am Wortrand werden weiter getrimmt"
+        );
+        assert_eq!(
+            aze.accent("‘salam’", "aze_gamat"),
+            Some("‘sal+am’".to_owned())
         );
     }
 

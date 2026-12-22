@@ -1,9 +1,10 @@
 # Wiederholbare Prüfungen. `make lint-rust` ist der Torwächter, den die
 # README-Befehle verwenden.
-.PHONY: fmt lint-rust lint-wasm check-docs check-linux check-wasm audit test test-debug test-release test-release-cpu test-release-accelerate listen-uk listen-clitics piper-uk check
+.PHONY: fmt lint-rust lint-wasm test-wasm check-docs check-linux check-wasm audit test test-debug test-release test-release-cpu test-release-accelerate listen-uk listen-clitics piper-uk check
 
 fmt:
 	cargo fmt --all
+	cargo fmt --manifest-path wasm/Cargo.toml
 
 lint-rust:
 	cargo clippy --locked --workspace --all-targets --features test-util -- -D warnings
@@ -17,6 +18,10 @@ lint-wasm:
 	else \
 		echo "SKIP: Ziel wasm32-unknown-unknown nicht installiert (Installation: rustup target add wasm32-unknown-unknown)"; \
 	fi
+
+# Host-Tests des separaten WASM-Workspaces (Sprachbarkeitsfilter, Limit-Cap).
+test-wasm:
+	cargo test --locked --manifest-path wasm/Cargo.toml
 
 # Lib-Cross-Check gegen Linux, nur wenn das Ziel installiert ist.
 check-linux:
@@ -77,4 +82,4 @@ piper-uk:
 check-docs:
 	./scripts/check_docs.sh
 
-check: lint-rust lint-wasm check-docs check-linux check-wasm audit test-release test-release-cpu test-release-accelerate
+check: lint-rust lint-wasm check-docs check-linux check-wasm test-wasm audit test-release test-release-cpu test-release-accelerate

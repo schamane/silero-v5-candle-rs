@@ -1,5 +1,6 @@
 /target/
 /models/
+stress_dict.tsv
 .DS_Store
 __pycache__/
 .venv/

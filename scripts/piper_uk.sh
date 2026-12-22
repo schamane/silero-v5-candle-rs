@@ -29,7 +29,8 @@ usage() {
 Usage: scripts/piper_uk.sh --out FILE [--model DIR] [--piper BIN] [--] TEXT...
 
 Renders Ukrainian TEXT with the native Piper voice and writes a 48 kHz mono
-16-bit WAV. Falls back to Piper's 22050 Hz output when afconvert is missing.
+16-bit WAV. Requires afconvert (macOS) for the 48 kHz conversion; without it
+the script exits non-zero and points to `silero --engine piper`.
 
 Options:
   --out FILE     Output WAV file (required).
@@ -53,14 +54,16 @@ Examples:
 Install (the model is not downloaded automatically, 109 MB):
   uv tool install piper-tts --python 3.13
   mkdir -p models/piper-tetiana
-  curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx \
+  curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx.part \
       https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx
   printf '%s  %s\n' 1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c \
-      models/piper-tetiana/tetiana.onnx | shasum -a 256 -c -
-  curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx.json \
+      models/piper-tetiana/tetiana.onnx.part | shasum -a 256 -c - && \
+      mv models/piper-tetiana/tetiana.onnx.part models/piper-tetiana/tetiana.onnx
+  curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx.json.part \
       https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx.json
   printf '%s  %s\n' 12de3568ea07f32b4ad922667b27c01ac3da9aeeb04f62a0036f9b32a2eb6aee \
-      models/piper-tetiana/tetiana.onnx.json | shasum -a 256 -c -
+      models/piper-tetiana/tetiana.onnx.json.part | shasum -a 256 -c - && \
+      mv models/piper-tetiana/tetiana.onnx.json.part models/piper-tetiana/tetiana.onnx.json
 
 Details: docs/piper-voice.md.
 EOF
@@ -137,14 +140,16 @@ if ((missing)); then
 The Piper voice is not installed. Download it once (109 MB):
 
   mkdir -p '$model_dir'
-  curl -fL --retry 3 -o '$model_dir/tetiana.onnx' \\
+  curl -fL --retry 3 -o '$model_dir/tetiana.onnx.part' \\
       https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx
   printf '%s  %s\n' 1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c \\
-      '$model_dir/tetiana.onnx' | shasum -a 256 -c -
-  curl -fL --retry 3 -o '$model_dir/tetiana.onnx.json' \\
+      '$model_dir/tetiana.onnx.part' | shasum -a 256 -c - && \\
+      mv '$model_dir/tetiana.onnx.part' '$model_dir/tetiana.onnx'
+  curl -fL --retry 3 -o '$model_dir/tetiana.onnx.json.part' \\
       https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx.json
   printf '%s  %s\n' 12de3568ea07f32b4ad922667b27c01ac3da9aeeb04f62a0036f9b32a2eb6aee \\
-      '$model_dir/tetiana.onnx.json' | shasum -a 256 -c -
+      '$model_dir/tetiana.onnx.json.part' | shasum -a 256 -c - && \\
+      mv '$model_dir/tetiana.onnx.json.part' '$model_dir/tetiana.onnx.json'
 
 EOF
     exit 2
@@ -173,6 +178,12 @@ Then pass the executable with --piper BIN or PIPER_BIN. A wrapper is fine:
 See docs/piper-voice.md.
 EOF
     exit 2
+fi
+
+if ! command -v afconvert >/dev/null 2>&1; then
+    echo "error: afconvert not found; scripts/piper_uk.sh cannot resample Piper's 22050 Hz output to 48 kHz." >&2
+    echo "Use the built-in resampler instead: silero --engine piper --out '$out' -- TEXT" >&2
+    exit 1
 fi
 
 # U+0301 COMBINING ACUTE ACCENT, as UTF-8 bytes, so this also works with
@@ -215,11 +226,6 @@ fi
 out_dir=$(dirname "$out")
 [[ -d $out_dir ]] || mkdir -p "$out_dir"
 
-if command -v afconvert >/dev/null 2>&1; then
-    afconvert -f WAVE -d LEI16@48000 -c 1 "$raw" "$out"
-else
-    cp "$raw" "$out"
-    echo "warning: afconvert not found; output stays at Piper's 22050 Hz" >&2
-fi
+afconvert -f WAVE -d LEI16@48000 -c 1 "$raw" "$out"
 
 echo "wrote $out" >&2

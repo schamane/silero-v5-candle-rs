@@ -190,7 +190,7 @@ def main() -> None:
     for name in ACCENTOR_FILES:
         target = OUT / name
         source = ACCENTOR_SOURCE / name
-        if not target.is_file() and source.is_file():
+        if source.is_file():
             shutil.copy2(source, target)
             print(f"copied {source} -> {target}", file=sys.stderr)
     state = {

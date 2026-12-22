@@ -22,9 +22,7 @@ if [[ ! -f "$dict" ]]; then
     exit 1
 fi
 
-if [[ ! -x "$bin" ]]; then
-    cargo build --release --bin silero
-fi
+cargo build --release --bin silero
 
 rm -rf "$out"
 mkdir -p "$out"

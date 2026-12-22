@@ -20,8 +20,10 @@ jobs:
       - name: Ensure ripgrep
         run: command -v rg >/dev/null || brew install ripgrep
       - run: cargo fmt --all -- --check
+      - run: cargo fmt --manifest-path wasm/Cargo.toml -- --check
       - run: make lint-rust
       - run: make lint-wasm
+      - run: make test-wasm
       - run: make test
       - run: make check-docs
       - run: make check-linux

@@ -19,9 +19,7 @@ for dir in "$base" "$ext"; do
     fi
 done
 
-if [[ ! -x "$bin" ]]; then
-    cargo build --release --bin silero
-fi
+cargo build --release --bin silero
 
 mkdir -p "$out/voices" "$out/stress" "$out/control" "$out/v4"
 

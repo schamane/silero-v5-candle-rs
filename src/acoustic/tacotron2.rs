@@ -355,7 +355,7 @@ impl Decoder {
         let mut decoder_input = Tensor::zeros((batch, MEL_CHANNELS), DType::F32, &self.device)?;
         let mut mel_outputs = Vec::new();
         let mut mel_lengths = 0usize;
-        let mut exhausted_budget = true;
+        let mut hit_cap = true;
 
         for _ in 0..max_steps {
             let prenet = self.prenet.forward(&decoder_input, rng)?;
@@ -395,13 +395,13 @@ impl Decoder {
             mel_outputs.push(mel.clone());
             decoder_input = mel;
             if finished {
-                exhausted_budget = false;
+                hit_cap = false;
                 break;
             }
         }
 
         let mel = Tensor::stack(&mel_outputs, 1)?.transpose(1, 2)?;
-        Ok((mel, mel_lengths, exhausted_budget))
+        Ok((mel, mel_lengths, hit_cap))
     }
 }
 
@@ -483,13 +483,12 @@ impl Tacotron2 {
             .unsqueeze(0)?
             .transpose(1, 2)?;
         let memory = self.encoder.forward(&embedded)?;
-        let max_steps = (ids.len().saturating_mul(25) / 4).clamp(50, MAX_DECODER_STEPS);
         let mut rng = Rng::new(self.dropout_seed);
-        let (mel, mel_lengths, exhausted_budget) =
-            self.decoder.forward(&memory, max_steps, &mut rng)?;
-        // Das kleinere Budget (`ids.len() * 25 / 4`) ist der normale Stopppunkt
-        // des Ports; nur das harte 1000-Frame-Limit ist ein Fehler.
-        let hit_cap = exhausted_budget && max_steps == MAX_DECODER_STEPS;
+        // Das Paket begrenzt den Decoder auf `tacotron2.max_decoder_steps = 1000`;
+        // das Gate schließt normalerweise deutlich früher. Ein Treffer des Limits
+        // ist ein Fehler, keine stille Kürzung.
+        let (mel, mel_lengths, hit_cap) =
+            self.decoder.forward(&memory, MAX_DECODER_STEPS, &mut rng)?;
         let mel = mel.add(&self.postnet.forward(&mel)?)?;
         Ok(Tacotron2Output {
             mel,

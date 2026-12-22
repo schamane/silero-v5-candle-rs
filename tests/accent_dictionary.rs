@@ -9,6 +9,9 @@ use candle_core::Device;
 use silero_v5_candle::Silero;
 
 fn skip(reason: &str) {
+    if std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some() {
+        panic!("SILERO_REQUIRE_GOLDEN gesetzt: {reason}");
+    }
     let _ = writeln!(std::io::stderr(), "SKIP: {reason}");
 }
 

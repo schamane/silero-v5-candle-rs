@@ -24,14 +24,7 @@ v2=listening/uk/dedicated/mykyta_v2-manual.wav
 [[ -f "$v4/config.json" && -f "$v4/acoustic.safetensors" ]] || { echo "fehlt: v4-Modelldateien" >&2; exit 1; }
 [[ -f "$ext/config.json" && -f "$ext/acoustic.safetensors" && -f "$ext/istft_window.safetensors" ]] || { echo "fehlt: ext-Modelldateien" >&2; exit 1; }
 
-if [[ ! -x "$bin" ]]; then
-    cargo build --release --bin silero
-fi
-
-if [[ ! -x "$bin" ]]; then
-    echo "FEHLER: $bin fehlt" >&2
-    exit 1
-fi
+cargo build --release --bin silero
 command -v jq >/dev/null || { echo "FEHLER: jq fehlt" >&2; exit 1; }
 
 # Saubere, wiederholbare Zielordner.

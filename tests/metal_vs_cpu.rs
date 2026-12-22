@@ -14,7 +14,7 @@ const VOICE: &str = "baya";
 const SHORT: &str = "Привет, как дела?";
 /// Zeilen 30 und 6 aus `tests/corpus.txt` (zusammen ~300 Zeichen).
 const CORPUS: &str = include_str!("corpus.txt");
-/// Gemessen: 1e-5 (kurz) und 2.6e-4 (lang); die Grenze lässt Spielraum für andere GPUs.
+/// Gemessen: 1.6e-5 (kurz) und 2.1e-4 (lang); die Grenze lässt Spielraum für andere GPUs.
 const TOLERANCE: f32 = 1e-3;
 
 fn skip(reason: &str) {

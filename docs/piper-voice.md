@@ -49,18 +49,21 @@ uv run --python 3.13 --with piper-tts piper --help
 
 Download the voice to the default model directory at the pinned revision
 `42be6e3f72a7c6042271236b94e48edffd1f0c63` (use `-fL` so the Hugging Face
-redirects are followed) and verify both SHA-256 hashes:
+redirects are followed), verify both SHA-256 hashes, and only then move the
+`.part` files into place:
 
 ```sh
 mkdir -p models/piper-tetiana
-curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx \
+curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx.part \
     https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx
 printf '%s  %s\n' 1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c \
-    models/piper-tetiana/tetiana.onnx | shasum -a 256 -c -
-curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx.json \
+    models/piper-tetiana/tetiana.onnx.part | shasum -a 256 -c - && \
+    mv models/piper-tetiana/tetiana.onnx.part models/piper-tetiana/tetiana.onnx
+curl -fL --retry 3 -o models/piper-tetiana/tetiana.onnx.json.part \
     https://huggingface.co/RomanStasyshyn/uk_UA-tetiana-high/resolve/42be6e3f72a7c6042271236b94e48edffd1f0c63/tetiana.onnx.json
 printf '%s  %s\n' 12de3568ea07f32b4ad922667b27c01ac3da9aeeb04f62a0036f9b32a2eb6aee \
-    models/piper-tetiana/tetiana.onnx.json | shasum -a 256 -c -
+    models/piper-tetiana/tetiana.onnx.json.part | shasum -a 256 -c - && \
+    mv models/piper-tetiana/tetiana.onnx.json.part models/piper-tetiana/tetiana.onnx.json
 ```
 
 `scripts/piper_uk.sh` never downloads anything; it prints these commands and
@@ -100,9 +103,9 @@ newline and args `-m DIR/tetiana.onnx -c DIR/tetiana.onnx.json -f TMP.wav`
 removes the temporary directory after success or failure. The 16-bit mono PCM
 WAV is parsed (extra chunks allowed) and resampled to 48 kHz in pure Rust with
 Catmull-Rom interpolation and clamped edges (input rates above 48 kHz are
-rejected rather than aliased), then written with the crate's WAV writer. Unlike
-`scripts/piper_uk.sh`, the CLI always produces 48 kHz and does not depend on
-`afconvert` or `ffmpeg`.
+rejected rather than aliased), then written with the crate's WAV writer. Both
+paths produce only 48 kHz; unlike `scripts/piper_uk.sh`, the CLI does not
+depend on `afconvert` or `ffmpeg`.
 
 ### `scripts/piper_uk.sh`
 
@@ -159,15 +162,15 @@ The model is 22050 Hz. The repository contract is 48 kHz mono 16-bit WAV
 Piper's WAV and resamples it to 48 kHz in pure Rust with deterministic
 Catmull-Rom interpolation and clamped edges (48 kHz input is passed through).
 
-The shell script resamples with `afconvert` when it is available (macOS):
+The shell script resamples with `afconvert` (macOS):
 
 ```sh
 afconvert -f WAVE -d LEI16@48000 -c 1 tmp.wav out.wav
 ```
 
-On systems without `afconvert`, the Piper file is copied unchanged and the
-script warns that the output is 22050 Hz. Use `ffmpeg -i in.wav -ar 48000
--ac 1 -sample_fmt s16 out.wav` there if 48 kHz is required.
+Without `afconvert`, the script exits non-zero without writing an output and
+points to `silero --engine piper`, which resamples in pure Rust and needs no
+`afconvert` or `ffmpeg`.
 
 ## Relationship to the Rust/WASM paths
 

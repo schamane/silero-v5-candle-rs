@@ -68,12 +68,9 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// (`split_chunks(text, 400)`) und hält Text unter den Positionsgrenzen von BERT und Akustik.
 pub const CHUNK_LIMIT: usize = 400;
 
-/// Chunk-Grenze für `mykyta_v2`: 100 Codepoints. Ein Wörterbuch-Eintrag setzt
-/// höchstens ein `+` je Wort, und zwischen zwei markierten Wörtern liegt
-/// mindestens ein Trennzeichen; bei 100 Quellzeichen sind das höchstens 50
-/// Marken. Mit Satzpunkt und `~` bleiben so höchstens `100 + 50 + 2 = 152`
-/// Symbole, also `152 * 25 / 4 = 950 < 1000` Decoder-Frames. Ein
-/// `synthesize_text`-Chunk erreicht das 1000-Frame-Limit daher nicht.
+/// Chunk-Grenze für `mykyta_v2`: 100 Codepoints. Ein Chunk bleibt damit auch mit
+/// Wörterbuchmarken kurz; ein direkt übergebener langer Chunk läuft bis zum
+/// Gate-Schluss oder meldet am 1000-Frame-Limit einen Fehler.
 const MYKYTA_CHUNK_LIMIT: usize = 100;
 
 /// Rechengerät für [`Silero::load`]: Metal, wenn ein Metal-Gerät existiert und ein
@@ -1465,9 +1462,9 @@ mod tests {
         "symbol_to_id": {"|": 0, "~": 1, "а": 2, "б": 3},
         "speakers": {"baya": 0},
         "sample_rate": 48000,
-        "n_fft": 16,
-        "hop_length": 4,
-        "win_length": 16,
+        "n_fft": 2400,
+        "hop_length": 600,
+        "win_length": 2400,
         "max_positions": 5000
     }"#;
 

@@ -508,19 +508,27 @@ fn collapse_carets(text: &str) -> String {
 /// spiegelt sie für die Goldens.
 #[must_use]
 pub fn split_chunks(text: &str, limit: usize) -> Vec<String> {
-    split_chunks_with_cut(text, limit, |_, cut| cut)
+    split_chunks_with_cut(text, limit, |_| |_, cut| cut)
 }
 
-/// Wie [`split_chunks`], aber `adjust` darf einen Schnitt verschieben, etwa um
-/// eine `v5_6`-Fokusgruppe nicht zu zerteilen.
-pub(crate) fn split_chunks_with_cut<F>(text: &str, limit: usize, adjust: F) -> Vec<String>
+/// Wie [`split_chunks`], aber `make_adjust` baut je Satz einen Schnitt-Anpasser,
+/// der einen absoluten Schnitt verschieben darf, etwa um eine `v5_6`-Fokusgruppe
+/// nicht zu zerteilen. Der Anpasser erhält `(chunk_start, cut)` in Zeichenindizes
+/// des getrimmten Satzes und liefert den neuen absoluten Schnitt.
+pub(crate) fn split_chunks_with_cut<M, A>(
+    text: &str,
+    limit: usize,
+    mut make_adjust: M,
+) -> Vec<String>
 where
-    F: Fn(&[char], usize) -> usize,
+    M: FnMut(&[char]) -> A,
+    A: FnMut(usize, usize) -> usize,
 {
     let limit = limit.max(3);
     let mut chunks = Vec::new();
     for sentence in split_sentences(text) {
         let chars: Vec<char> = sentence.trim().chars().collect();
+        let mut adjust = make_adjust(&chars);
         let mut start = 0;
         while chars.len() - start > limit {
             let rest = &chars[start..];
@@ -533,7 +541,7 @@ where
             if cut < limit / 3 {
                 cut = limit;
             }
-            cut = adjust(rest, cut).clamp(1, rest.len());
+            let cut = adjust(start, start + cut).clamp(start + 1, chars.len()) - start;
             let head: String = rest[..cut].iter().collect();
             let head = head.trim();
             if !head.is_empty() {
@@ -789,6 +797,55 @@ mod tests {
         assert_eq!(as_string(&clean_star_text("^abc")), "^abc");
     }
 
+    fn v5_config_with_symbols(with_caret: bool) -> Config {
+        let mut symbols = String::from("_~|абвгдежзийклмнопрстуфхцчшщъыьэюяё ");
+        if with_caret {
+            symbols.push('^');
+        }
+        let symbol_to_id: std::collections::HashMap<String, u32> = symbols
+            .chars()
+            .enumerate()
+            .map(|(id, ch)| (ch.to_string(), id as u32))
+            .collect();
+        Config::from_json(
+            &serde_json::json!({
+                "symbols": symbols,
+                "symbol_to_id": symbol_to_id,
+                "speakers": {"baya": 0},
+                "sample_rate": 48000,
+                "n_fft": 2400,
+                "hop_length": 600,
+                "win_length": 2400,
+                "max_positions": 5000
+            })
+            .to_string(),
+            "caret-test.json",
+        )
+        .expect("Testconfig")
+    }
+
+    #[test]
+    fn caret_is_kept_only_when_the_model_has_the_symbol() {
+        let config = v5_config_with_symbols(false);
+        assert!(!config.allowed_chars().contains(&'^'));
+        for text in ["^abc", "2^10 это много"] {
+            let prepared = prepare_text_input(&config, text);
+            config
+                .sequence(&prepared.sentence)
+                .unwrap_or_else(|error| panic!("{text:?}: {error}"));
+        }
+        let prepared = prepare_text_input(&config, "2^10 это много");
+        assert_eq!(as_string(&prepared.sentence), "это много");
+
+        let with_caret = v5_config_with_symbols(true);
+        assert!(with_caret.allowed_chars().contains(&'^'));
+        let prepared = prepare_text_input(&with_caret, "^это");
+        assert_eq!(as_string(&prepared.sentence), "^это");
+        with_caret
+            .sequence(&prepared.sentence)
+            .expect("^ hat eine ID");
+    }
+
     #[test]
     fn marked_input_keeps_focus_aligned_with_normalized_text() {
         let config = Config::from_json(
@@ -800,9 +857,9 @@ mod tests {
                 },
                 "speakers": {"baya": 0},
                 "sample_rate": 48000,
-                "n_fft": 16,
-                "hop_length": 4,
-                "win_length": 16,
+                "n_fft": 2400,
+                "hop_length": 600,
+                "win_length": 2400,
                 "max_positions": 5000
             }"#,
             "focus-test.json",

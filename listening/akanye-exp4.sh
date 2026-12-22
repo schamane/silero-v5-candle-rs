@@ -22,14 +22,7 @@ text='Я любл+ю нос+ити хол+одну в+оду.'
 [[ -f "$model/acoustic.safetensors" ]] || { echo "fehlt: $model/acoustic.safetensors" >&2; exit 1; }
 [[ -f "$model/istft_window.safetensors" ]] || { echo "fehlt: $model/istft_window.safetensors" >&2; exit 1; }
 
-if [[ ! -x "$bin" ]]; then
-    cargo build --release --bin silero
-fi
-
-if [[ ! -x "$bin" ]]; then
-    echo "FEHLER: $bin fehlt" >&2
-    exit 1
-fi
+cargo build --release --bin silero
 command -v jq >/dev/null || { echo "FEHLER: jq fehlt" >&2; exit 1; }
 
 # Saubere, wiederholbare Zielordner: keine alten WAVs im Blind-Ordner.

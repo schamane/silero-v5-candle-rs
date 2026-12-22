@@ -43,6 +43,8 @@ pub(crate) struct HomoSolver {
     device: Device,
     /// `hidden_size` des BERT-Modells; der Kopf nimmt `2 * hidden_size` Merkmale.
     hidden_size: usize,
+    /// Maximale BERT-Sequenzlänge (`bert.max_position_embeddings`).
+    max_positions: usize,
 }
 
 impl HomoSolver {
@@ -153,6 +155,7 @@ impl HomoSolver {
             phrases,
             device: device.clone(),
             hidden_size: bert_config.hidden_size,
+            max_positions: bert_config.max_position_embeddings,
         })
     }
 
@@ -205,12 +208,7 @@ impl HomoSolver {
         let predictions: Vec<u32> = if ids_batch.is_empty() {
             Vec::new()
         } else {
-            let logits = self.forward(&ids_batch, &starts, &ends)?;
-            let probs = candle_nn::ops::sigmoid(&logits).map_err(stage("homosolver"))?;
-            values(&probs)?
-                .into_iter()
-                .map(|value| value.round_ties_even() as u32)
-                .collect()
+            self.predict(&ids_batch, &starts, &ends, self.max_positions.max(1))?
         };
 
         let mut result = sentence.to_vec();
@@ -368,6 +366,11 @@ impl HomoSolver {
     fn encode_marked(&self, sentence: &[char], found: &Found) -> Result<(Vec<u32>, usize, usize)> {
         let mark = self.marked_text(sentence, found);
         let ids = self.tokenizer.encode(&mark);
+        let ids = if ids.len() <= self.max_positions {
+            ids
+        } else {
+            self.windowed_ids(sentence, found)?
+        };
         let start = ids
             .iter()
             .position(|id| *id == self.tokenizer.config().homo_start_id)
@@ -377,6 +380,35 @@ impl HomoSolver {
             .position(|id| *id == self.tokenizer.config().homo_end_id)
             .ok_or_else(|| Error::model_msg("HOMO-Endmarker fehlt"))?;
         Ok((ids, start, end))
+    }
+
+    /// Baut ein Fenster um `found`, dessen BERT-Sequenz in
+    /// `max_position_embeddings` passt. Kurze Texte nehmen weiterhin den
+    /// unveränderten Pfad in [`Self::encode_marked`].
+    fn windowed_ids(&self, sentence: &[char], found: &Found) -> Result<Vec<u32>> {
+        let mut radius = self.max_positions.max(1);
+        loop {
+            let left = found.start.saturating_sub(radius);
+            let right = found.end.saturating_add(radius).min(sentence.len());
+            let offset = found.start - left;
+            let window = Found {
+                start: offset,
+                end: offset + found.word.len(),
+                word: found.word.clone(),
+            };
+            let mark = self.marked_text(&sentence[left..right], &window);
+            let ids = self.tokenizer.encode(&mark);
+            if ids.len() <= self.max_positions {
+                return Ok(ids);
+            }
+            if radius == 0 {
+                return Err(Error::model_msg(format!(
+                    "HOMO-Fenster überschreitet max_position_embeddings {}",
+                    self.max_positions
+                )));
+            }
+            radius /= 2;
+        }
     }
 
     #[cfg(any(test, feature = "test-util"))]
@@ -462,6 +494,34 @@ impl HomoSolver {
         found
     }
 
+    /// Klassifiziert alle Zeilen in Sub-Batches mit höchstens `budget` Tokens
+    /// (`rows * max_len`). Passt der ganze Batch in das Budget, bleibt es bei
+    /// einem einzigen `forward`-Aufruf und derselben Rundung wie zuvor.
+    fn predict(
+        &self,
+        ids_batch: &[Vec<u32>],
+        starts: &[usize],
+        ends: &[usize],
+        budget: usize,
+    ) -> Result<Vec<u32>> {
+        let lengths: Vec<usize> = ids_batch.iter().map(Vec::len).collect();
+        let mut predictions = Vec::with_capacity(ids_batch.len());
+        for range in batch_ranges(&lengths, budget) {
+            let logits = self.forward(
+                &ids_batch[range.clone()],
+                &starts[range.clone()],
+                &ends[range],
+            )?;
+            let probs = candle_nn::ops::sigmoid(&logits).map_err(stage("homosolver"))?;
+            predictions.extend(
+                values(&probs)?
+                    .into_iter()
+                    .map(|value| value.round_ties_even() as u32),
+            );
+        }
+        Ok(predictions)
+    }
+
     /// Führt BERT und den kleinen Kopf für alle Zeilen des Batches in einem Durchlauf aus.
     fn forward(&self, ids_batch: &[Vec<u32>], starts: &[usize], ends: &[usize]) -> Result<Tensor> {
         let batch = ids_batch.len();
@@ -534,6 +594,33 @@ impl HomoSolver {
 
 #[cfg(any(test, feature = "test-util"))]
 type Batch = (Vec<Vec<u32>>, Vec<usize>, Vec<usize>);
+
+/// Teilt Zeilen in zusammenhängende Sub-Batches, deren `rows * max_len` das
+/// Budget nicht überschreitet. Eine einzelne Zeile bleibt immer ein Batch.
+fn batch_ranges(lengths: &[usize], budget: usize) -> Vec<std::ops::Range<usize>> {
+    if lengths.is_empty() {
+        return Vec::new();
+    }
+    let budget = budget.max(1);
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    while start < lengths.len() {
+        let mut end = start + 1;
+        let mut max_len = lengths[start];
+        while end < lengths.len() {
+            let candidate_max = max_len.max(lengths[end]);
+            let rows = end - start + 1;
+            if rows.saturating_mul(candidate_max) > budget {
+                break;
+            }
+            max_len = candidate_max;
+            end += 1;
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    ranges
+}
 
 struct Found {
     start: usize,
@@ -899,6 +986,51 @@ mod tests {
         (ids.remove(0), starts[0], ends[0])
     }
 
+    #[test]
+    fn batch_ranges_cap_rows_times_max_len() {
+        assert_eq!(batch_ranges(&[4, 4, 4, 4], 16), vec![0..4]);
+        assert_eq!(batch_ranges(&[4, 4, 4, 4], 8), vec![0..2, 2..4]);
+        assert_eq!(batch_ranges(&[4, 4, 4, 4], 4), vec![0..1, 1..2, 2..3, 3..4]);
+        assert_eq!(batch_ranges(&[10, 4], 5), vec![0..1, 1..2]);
+        assert!(batch_ranges(&[], 8).is_empty());
+    }
+
+    #[test]
+    fn small_batches_stay_single_and_split_predictions_match() {
+        let Some(solver) = load_solver() else {
+            return;
+        };
+        let (short_ids, short_start, short_end) = marked_row(&solver, "Замок лежит рядом.");
+        let (long_ids, long_start, long_end) = marked_row(&solver, "Антитела защищают организм.");
+        let ids = vec![short_ids, long_ids];
+        let starts = vec![short_start, long_start];
+        let ends = vec![short_end, long_end];
+        let lengths: Vec<usize> = ids.iter().map(Vec::len).collect();
+        assert_eq!(
+            batch_ranges(&lengths, solver.max_positions),
+            vec![0..2],
+            "kleiner Batch muss ein einziger forward-Aufruf bleiben"
+        );
+
+        let single = solver
+            .predict(&ids, &starts, &ends, usize::MAX)
+            .expect("Einzelbatch");
+        assert_eq!(single.len(), ids.len());
+        let split_budget = lengths.iter().copied().max().unwrap_or(1);
+        assert_eq!(
+            batch_ranges(&lengths, split_budget),
+            vec![0..1, 1..2],
+            "Test braucht getrennte Sub-Batches"
+        );
+        let split = solver
+            .predict(&ids, &starts, &ends, split_budget)
+            .expect("Sub-Batches");
+        assert_eq!(
+            split, single,
+            "Sub-Batches müssen dieselben Varianten wählen"
+        );
+    }
+
     /// `forward` akzeptiert beliebige Zeilen. Ohne Maske nimmt eine kurze Zeile ihre
     /// Pad-Tokens an der Attention teil; ihre Logits hängen dann von der längsten
     /// Zeile im Batch ab. Die Maske muss diese Abhängigkeit entfernen.
@@ -1007,6 +1139,38 @@ mod tests {
         assert!(
             message.contains("амокк"),
             "Meldung nennt die Variante: {message}"
+        );
+    }
+
+    #[test]
+    fn long_sentence_windows_the_bert_input_within_position_limit() {
+        let Some(solver) = load_solver() else {
+            return;
+        };
+        let mut text = "а ".repeat(solver.max_positions + 50);
+        text.push_str("Замок лежит рядом.");
+        let sentence: Vec<char> = text.chars().collect();
+        let matches = solver.find_matches(&sentence);
+        assert_eq!(matches.len(), 1, "genau ein Homograph erwartet");
+        let (ids, start, end) = solver
+            .encode_marked(&sentence, &matches[0])
+            .expect("Fensterkodierung");
+        assert!(
+            ids.len() <= solver.max_positions,
+            "BERT-Sequenz {} > {}",
+            ids.len(),
+            solver.max_positions
+        );
+        assert!(start < end);
+        let solved = solver
+            .solve(&sentence, AccentOptions::default())
+            .expect("langer Satz wird gelöst")
+            .into_iter()
+            .collect::<String>()
+            .to_lowercase();
+        assert!(
+            solved.contains("з+амок") || solved.contains("зам+ок"),
+            "Homograph nicht betont: {solved:?}"
         );
     }
 

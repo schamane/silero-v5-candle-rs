@@ -31,7 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "models/mykyta-v2/golden"
 TEXT = "Я любл+ю нос+ити в+оду."
 SEED = 176
-MAX_STEPS = 150
+# The package's `tacotron2.max_decoder_steps`; the gate stops much earlier.
+MAX_STEPS = 1000
 MASK = (1 << 64) - 1
 EXPECTED_SHA256 = "75d7428b8f355412aa1b6811f4e9d866022208347cbddf0f12659f8c158e3c50"
 

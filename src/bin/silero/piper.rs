@@ -62,20 +62,26 @@ fn validate_model(model_dir: &Path) -> Result<ModelFiles> {
         missing.push(config.display().to_string());
     }
     if !missing.is_empty() {
+        let onnx_part = model_dir.join("tetiana.onnx.part");
+        let config_part = model_dir.join("tetiana.onnx.json.part");
         return Err(Error::Input(format!(
             "Piper-Modell unvollständig in {}: {}\nLade es herunter (109 MB, Revision {PIPER_REVISION}):\n  \
              mkdir -p '{}'\n  \
              curl -fL --retry 3 -o '{}' {PIPER_MODEL_URL}/{PIPER_REVISION}/tetiana.onnx\n  \
-             printf '%s  %s\\n' {PIPER_ONNX_SHA256} '{}' | shasum -a 256 -c -\n  \
+             printf '%s  %s\\n' {PIPER_ONNX_SHA256} '{}' | shasum -a 256 -c - && mv '{}' '{}'\n  \
              curl -fL --retry 3 -o '{}' {PIPER_MODEL_URL}/{PIPER_REVISION}/tetiana.onnx.json\n  \
-             printf '%s  %s\\n' {PIPER_CONFIG_SHA256} '{}' | shasum -a 256 -c -\n\
+             printf '%s  %s\\n' {PIPER_CONFIG_SHA256} '{}' | shasum -a 256 -c - && mv '{}' '{}'\n\
              Details: docs/piper-voice.md",
             model_dir.display(),
             missing.join(", "),
             model_dir.display(),
+            onnx_part.display(),
+            onnx_part.display(),
+            onnx_part.display(),
             onnx.display(),
-            onnx.display(),
-            config.display(),
+            config_part.display(),
+            config_part.display(),
+            config_part.display(),
             config.display()
         )));
     }
@@ -510,6 +516,10 @@ mod tests {
         assert!(
             error.contains(&format!("{PIPER_MODEL_URL}/{PIPER_REVISION}/tetiana.onnx")),
             "gepinnte ONNX-URL fehlt: {error}"
+        );
+        assert!(
+            error.contains("tetiana.onnx.part") && error.contains("shasum -a 256 -c - && mv '"),
+            "Download muss erst als .part geprüft und dann verschoben werden: {error}"
         );
     }
 

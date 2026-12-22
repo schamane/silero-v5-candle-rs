@@ -91,6 +91,9 @@ fn output_target(path: &Path) -> io::Result<OutputTarget> {
         }
         Ok(meta) if meta.file_type().is_file() => {
             ensure_writable(path, &meta)?;
+            if has_multiple_links(&meta) {
+                return Ok(OutputTarget::Direct);
+            }
             Ok(OutputTarget::Atomic {
                 target: path.to_path_buf(),
                 permissions: Some(meta.permissions()),
@@ -103,6 +106,17 @@ fn output_target(path: &Path) -> io::Result<OutputTarget> {
         }),
         Err(error) => Err(error),
     }
+}
+
+#[cfg(unix)]
+fn has_multiple_links(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() > 1
+}
+
+#[cfg(not(unix))]
+fn has_multiple_links(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 /// Öffnet eine vorhandene reguläre Zieldatei schreibend, damit eine
@@ -142,7 +156,17 @@ fn write_atomic(
     sizes: (u32, u32),
     byte_rate: u32,
 ) -> io::Result<()> {
-    let (temp_path, file) = create_temp_file(target)?;
+    let (temp_path, file) = match create_temp_file(target) {
+        Ok(created) => created,
+        // In einem schreibgeschützten Verzeichnis oder auf einem schreibgeschützten
+        // Dateisystem lässt sich keine Temp-Datei anlegen; eine vorhandene
+        // beschreibbare Zieldatei wird direkt ersetzt. Andere Fehler werden
+        // zurückgegeben, damit die bestehende Datei nicht verkürzt wird.
+        Err(error) if temp_failure_allows_direct(error.kind()) => {
+            return write_direct(target, samples, sample_rate, sizes, byte_rate);
+        }
+        Err(error) => return Err(error),
+    };
     let result = (|| {
         if let Some(permissions) = permissions {
             fs::set_permissions(&temp_path, permissions)?;
@@ -162,20 +186,31 @@ fn write_atomic(
     Ok(())
 }
 
+/// Nur diese beiden Fehler beim Anlegen der Temp-Datei rechtfertigen den
+/// direkten Schreibpfad; alle anderen werden an den Aufrufer gegeben.
+fn temp_failure_allows_direct(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+    )
+}
+
 /// Legt eine neue, eindeutig benannte Temp-Datei im Verzeichnis der Zieldatei an.
 fn create_temp_file(path: &Path) -> io::Result<(PathBuf, File)> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Ausgabepfad ohne Dateinamen"))?;
+    if path.file_name().is_none() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "Ausgabepfad ohne Dateinamen",
+        ));
+    }
     for _ in 0..100 {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut temp_name = OsString::from(".");
-        temp_name.push(name);
-        temp_name.push(format!(".{}.{counter}.tmp", std::process::id()));
+        // Kurzer Name: der Zielname darf bereits nahe an `NAME_MAX` liegen.
+        let temp_name = OsString::from(format!(".silero-{}-{counter}.tmp", std::process::id()));
         let candidate = parent.join(temp_name);
         match OpenOptions::new()
             .write(true)
@@ -238,6 +273,15 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("Testverzeichnis anlegen");
         dir
+    }
+
+    #[test]
+    fn only_permission_errors_fall_back_to_direct_temp_write() {
+        assert!(temp_failure_allows_direct(ErrorKind::PermissionDenied));
+        assert!(temp_failure_allows_direct(ErrorKind::ReadOnlyFilesystem));
+        assert!(!temp_failure_allows_direct(ErrorKind::AlreadyExists));
+        assert!(!temp_failure_allows_direct(ErrorKind::NotFound));
+        assert!(!temp_failure_allows_direct(ErrorKind::Other));
     }
 
     #[test]
@@ -360,6 +404,60 @@ mod tests {
         write_wav(&path, &[0.0], 48_000).expect("WAV schreiben");
         let mode = fs::metadata(&path).expect("Metadaten").permissions().mode() & 0o777;
         assert_eq!(mode, 0o640, "Dateirechte bleiben erhalten");
+        fs::remove_dir_all(&dir).expect("Testverzeichnis entfernen");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writable_target_in_read_only_dir_is_replaced_directly() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("ro-dir");
+        let path = dir.join("out.wav");
+        fs::write(&path, b"alt").expect("alte Datei anlegen");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555))
+            .expect("Verzeichnis schreibgeschützt setzen");
+        let result = write_wav(&path, &[0.0, 0.5], 48_000);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
+            .expect("Verzeichnisrechte zurücksetzen");
+        result.expect("beschreibbare Datei im schreibgeschützten Verzeichnis muss ersetzt werden");
+        let bytes = fs::read(&path).expect("Zieldatei lesen");
+        assert_eq!(&bytes[..4], b"RIFF", "WAV im Ziel");
+        fs::remove_dir_all(&dir).expect("Testverzeichnis entfernen");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn long_target_name_uses_short_temp_name() {
+        let dir = temp_dir("long-name");
+        let path = dir.join(format!("{}.wav", "a".repeat(250)));
+        write_wav(&path, &[0.0, 0.5], 48_000).expect("langer Dateiname");
+        let bytes = fs::read(&path).expect("Zieldatei lesen");
+        assert_eq!(&bytes[..4], b"RIFF", "WAV im Ziel");
+        fs::remove_dir_all(&dir).expect("Testverzeichnis entfernen");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_keep_sharing_the_written_file() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = temp_dir("hardlink");
+        let path = dir.join("out.wav");
+        let link = dir.join("link.wav");
+        fs::write(&path, b"alt").expect("alte Datei anlegen");
+        fs::hard_link(&path, &link).expect("Hardlink anlegen");
+        write_wav(&path, &[0.0, 0.5], 48_000).expect("WAV schreiben");
+        let bytes = fs::read(&path).expect("Zieldatei lesen");
+        assert_eq!(&bytes[..4], b"RIFF", "WAV im Ziel");
+        assert_eq!(
+            fs::read(&link).expect("Link lesen"),
+            bytes,
+            "Hardlink zeigt denselben Inhalt"
+        );
+        assert_eq!(
+            fs::metadata(&path).expect("Metadaten").ino(),
+            fs::metadata(&link).expect("Link-Metadaten").ino(),
+            "Hardlink bleibt auf demselben Inode"
+        );
         fs::remove_dir_all(&dir).expect("Testverzeichnis entfernen");
     }
 

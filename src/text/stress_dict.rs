@@ -20,6 +20,8 @@ use crate::text::tokens::{Token, word_bounds};
 pub(crate) struct StressDictionary {
     data: String,
     lines: Vec<u32>,
+    /// Längster Wörterbucheintrag in Zeichen; längere Ketten können nicht treffen.
+    max_word_chars: usize,
 }
 
 impl StressDictionary {
@@ -80,6 +82,7 @@ impl StressDictionary {
         let mut lines = Vec::new();
         let mut offset = 0usize;
         let mut previous: Option<&str> = None;
+        let mut max_word_chars = 0usize;
         for (line_no, chunk) in data.split_inclusive('\n').enumerate() {
             let line = chunk.strip_suffix('\n').unwrap_or(chunk);
             let line = line.strip_suffix('\r').unwrap_or(line);
@@ -132,13 +135,18 @@ impl StressDictionary {
                 )));
             }
             previous = Some(word);
+            max_word_chars = max_word_chars.max(word.chars().count());
             lines
                 .push(u32::try_from(offset).map_err(|_| {
                     Error::model_msg("stress_dict.tsv: Datei ist größer als 4 GiB")
                 })?);
             offset += chunk.len();
         }
-        Ok(Self { data, lines })
+        Ok(Self {
+            data,
+            lines,
+            max_word_chars,
+        })
     }
 
     /// 0-basierte Zeichenposition des betonten Vokals, falls `word` enthalten ist.
@@ -196,59 +204,125 @@ impl StressDictionary {
                     end += 1;
                 }
                 if end > index && tokens[end].clean.last() != Some(&'-') {
-                    let raw: Vec<char> = tokens[index..=end]
-                        .iter()
-                        .flat_map(|part| part.raw.iter().copied())
-                        .collect();
-                    let clean: Vec<char> = tokens[index..=end]
-                        .iter()
-                        .flat_map(|part| part.clean.iter().copied())
-                        .collect();
-                    if !clean.contains(&'+')
-                        && let Some((lookup, offset)) = lookup_key(&clean)
-                        && let Some(position) = self.stress(&lookup)
-                    {
-                        let at = (offset + position).min(raw.len());
-                        output.extend_from_slice(&raw[..at]);
-                        output.push('+');
-                        output.extend_from_slice(&raw[at..]);
-                        index = end + 1;
+                    // Die ganze Kette einmal bauen und je Glied nur noch einen
+                    // Ausschnitt prüfen, statt die Sufixe quadratisch zu kopieren.
+                    let mut raw = Vec::new();
+                    let mut clean = Vec::new();
+                    let mut raw_offsets = Vec::with_capacity(end - index + 2);
+                    let mut clean_offsets = Vec::with_capacity(end - index + 2);
+                    raw_offsets.push(0);
+                    clean_offsets.push(0);
+                    for part in &tokens[index..=end] {
+                        raw.extend_from_slice(&part.raw);
+                        clean.extend_from_slice(&part.clean);
+                        raw_offsets.push(raw.len());
+                        clean_offsets.push(clean.len());
+                    }
+                    let last_plus = clean.iter().rposition(|ch| *ch == '+');
+                    let last_alpha = clean.iter().rposition(|ch| ch.is_alphabetic());
+                    // Erster Buchstabe ab jedem Index; `word_bounds` auf einem
+                    // Suffix muss nicht für jedes Glied die führenden
+                    // Bindestriche erneut absuchen.
+                    let mut next_alpha = vec![None; clean.len() + 1];
+                    let mut next = None;
+                    for position in (0..clean.len()).rev() {
+                        if clean[position].is_alphabetic() {
+                            next = Some(position);
+                        }
+                        next_alpha[position] = next;
+                    }
+                    let mut cursor = index;
+                    let mut matched = false;
+                    while cursor < end {
+                        let local = cursor - index;
+                        let clean_start = clean_offsets[local];
+                        let lookup_allowed = last_plus.is_none_or(|plus| plus < clean_start);
+                        let bounds = next_alpha[clean_start]
+                            .zip(last_alpha)
+                            .map(|(start, last)| (start, last + 1));
+                        if lookup_allowed
+                            && let Some((word_start, word_end)) = bounds
+                            && word_end - word_start <= self.max_word_chars
+                            && let Some((lookup, offset)) =
+                                lookup_key_at(&clean, word_start, word_end)
+                            && let Some(position) = self.stress(&lookup)
+                        {
+                            let raw_start = raw_offsets[local];
+                            let raw_slice = &raw[raw_start..];
+                            let relative = offset - clean_start;
+                            let at = (relative + position).min(raw_slice.len());
+                            output.extend_from_slice(&raw_slice[..at]);
+                            output.push('+');
+                            output.extend_from_slice(&raw_slice[at..]);
+                            index = end + 1;
+                            matched = true;
+                            break;
+                        }
+                        self.write_single_token(&tokens, cursor, skip_clitics, &mut output);
+                        cursor += 1;
+                    }
+                    if matched {
                         continue;
                     }
+                    // Das letzte Glied der Kette endet nicht auf `-` und wird
+                    // regulär im nächsten Schleifendurchlauf verarbeitet.
+                    index = end;
+                    continue;
                 }
-            }
-
-            let clitic = word_bounds(&token.clean)
-                .is_some_and(|(start, end)| is_clitic(&token.clean[start..end]));
-            if token.clean.contains(&'+') || (skip_clitics && clitic) {
-                output.extend(&token.raw);
-                index += 1;
+                // Keine auflösbare Kette (letztes Glied endet auf `-` oder es
+                // folgt kein Wort): alle Glieder einzeln, aber ohne erneutes
+                // Scannen des Laufs je Glied.
+                for position in index..=end {
+                    if tokens[position].process {
+                        self.write_single_token(&tokens, position, skip_clitics, &mut output);
+                    } else {
+                        output.extend(&tokens[position].raw);
+                    }
+                }
+                index = end + 1;
                 continue;
             }
-            let position = if let Some(position) =
-                crate::text::homographs_uk::override_position(&tokens, index)
-            {
-                position
-            } else {
-                let Some((lookup, offset)) = lookup_key(&token.clean) else {
-                    output.extend(&token.raw);
-                    index += 1;
-                    continue;
-                };
-                let Some(position) = self.stress(&lookup) else {
-                    output.extend(&token.raw);
-                    index += 1;
-                    continue;
-                };
-                offset + position
-            };
-            let at = position.min(token.raw.len());
-            output.extend_from_slice(&token.raw[..at]);
-            output.push('+');
-            output.extend_from_slice(&token.raw[at..]);
+            self.write_single_token(&tokens, index, skip_clitics, &mut output);
             index += 1;
         }
         output
+    }
+
+    fn write_single_token(
+        &self,
+        tokens: &[Token],
+        index: usize,
+        skip_clitics: bool,
+        output: &mut Vec<char>,
+    ) {
+        let token = &tokens[index];
+        let clitic = word_bounds(&token.clean)
+            .is_some_and(|(start, end)| is_clitic(&token.clean[start..end]));
+        if token.clean.contains(&'+') || (skip_clitics && clitic) {
+            output.extend(&token.raw);
+            return;
+        }
+        let position =
+            if let Some(position) = crate::text::homographs_uk::override_position(tokens, index) {
+                // Die Homograph-Positionen zählen ab dem Wortanfang; führende
+                // Anführungszeichen im Token verschieben die Einfügemarke.
+                let offset = word_bounds(&token.clean).map_or(0, |(start, _)| start);
+                offset + position
+            } else {
+                let Some((lookup, offset)) = lookup_key(&token.clean) else {
+                    output.extend(&token.raw);
+                    return;
+                };
+                let Some(position) = self.stress(&lookup) else {
+                    output.extend(&token.raw);
+                    return;
+                };
+                offset + position
+            };
+        let at = position.min(token.raw.len());
+        output.extend_from_slice(&token.raw[..at]);
+        output.push('+');
+        output.extend_from_slice(&token.raw[at..]);
     }
 
     fn entry(&self, offset: usize) -> (&str, &str) {
@@ -265,9 +339,9 @@ impl StressDictionary {
 
 /// Teilt die Tokens des Akzentors zusätzlich an Satzzeichen wie `«»`, `…` und
 /// Gedankenstrichen, die der Upstream-Tokenizer im Wort lässt. So werden
-/// `«замок»` und `вода—і` als Wörter erkannt; `-`, Apostrophe und `+` bleiben
-/// Wortzeichen, damit Bindestrich-Komposita und explizite Marken erhalten
-/// bleiben.
+/// `«замок»` und `вода—і` als Wörter erkannt; `-`, Apostrophe, `+`, weiche
+/// Trennstriche und Zero-Width-Spaces bleiben Wortzeichen, damit Komposita,
+/// Marken und unsichtbare Trennzeichen das Wort nicht zerteilen.
 fn tokenize_for_dictionary(sentence: &[char]) -> Vec<Token> {
     let mut tokens = Vec::new();
     for token in tokenize_uk(sentence) {
@@ -314,7 +388,11 @@ fn tokenize_for_dictionary(sentence: &[char]) -> Vec<Token> {
 }
 
 fn is_dictionary_word_char(ch: char) -> bool {
-    ch.is_alphabetic() || matches!(ch, '-' | '+' | '\'' | '\u{2018}' | '\u{2019}' | '\u{02BC}')
+    ch.is_alphabetic()
+        || matches!(
+            ch,
+            '-' | '+' | '\'' | '\u{2018}' | '\u{2019}' | '\u{02BC}' | '\u{00AD}' | '\u{200B}'
+        )
 }
 
 /// Wörterbuchschlüssel eines Tokens und sein Zeichenoffset in `token.clean`.
@@ -323,7 +401,13 @@ fn is_dictionary_word_char(ch: char) -> bool {
 /// damit die Trefferposition auf den Rohtext übertragen werden kann.
 fn lookup_key(clean: &[char]) -> Option<(String, usize)> {
     let (start, end) = word_bounds(clean)?;
-    let key = clean[start..end]
+    lookup_key_at(clean, start, end)
+}
+
+/// Wörterbuchschlüssel für den bereits bestimmten Bereich `start..end`.
+fn lookup_key_at(clean: &[char], start: usize, end: usize) -> Option<(String, usize)> {
+    let key = clean
+        .get(start..end)?
         .iter()
         .map(|ch| match ch {
             '\u{2018}' | '\u{2019}' | '\u{02bc}' => '\'',
@@ -454,6 +538,49 @@ mod tests {
         let text: Vec<char> = "ці книжки, старовинний з+амок".chars().collect();
         let got: String = dictionary.accent_uk(&text).into_iter().collect();
         assert_eq!(got, "ці книжк+и, старовинний з+амок");
+    }
+
+    #[test]
+    fn homograph_position_includes_leading_quote_offset() {
+        let dictionary = parsed_uk("замок\t4\n");
+        let text: Vec<char> = "старовинний 'замок'".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "старовинний 'з+амок'");
+    }
+
+    #[test]
+    fn long_hyphen_chain_matches_suffix_without_quadratic_rescans() {
+        let dictionary = parsed_uk("а-бо\t1\n");
+        let parts = 10_000;
+        let text: Vec<char> = format!("{}а-бо", "а-".repeat(parts)).chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, format!("{}+а-бо", "а-".repeat(parts)));
+    }
+
+    #[test]
+    fn long_hyphen_run_before_word_does_not_rescan_word_bounds() {
+        let dictionary = parsed_uk("вода\t4\n");
+        let hyphens = 20_000;
+        let prefix = "-".repeat(hyphens);
+        let missing: Vec<char> = format!("{prefix}немає").chars().collect();
+        let got: String = dictionary.accent_uk(&missing).into_iter().collect();
+        assert_eq!(got, format!("{prefix}немає"));
+
+        let present: Vec<char> = format!("{prefix}вода").chars().collect();
+        let got: String = dictionary.accent_uk(&present).into_iter().collect();
+        assert_eq!(got, format!("{prefix}вод+а"));
+    }
+
+    #[test]
+    fn soft_hyphen_and_zero_width_space_stay_inside_words() {
+        let text: Vec<char> = "во\u{00AD}да та спра\u{200B}ви".chars().collect();
+        let tokens = tokenize_for_dictionary(&text);
+        let words: Vec<String> = tokens
+            .iter()
+            .filter(|token| token.process)
+            .map(|token| token.clean.iter().collect())
+            .collect();
+        assert_eq!(words, ["во\u{00AD}да", "та", "спра\u{200B}ви"]);
     }
 
     #[test]

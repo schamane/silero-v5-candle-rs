@@ -12,6 +12,11 @@ use crate::{Error, Result};
 /// Obergrenze der Positional-Encoding-Tabellen; gilt für alle v5-Pakete.
 pub(crate) const MAX_POSITIONS: usize = 5000;
 
+/// ISTFT-Geometrie aller v5-Pakete (`n_fft`, `hop_length`, `win_length`).
+const V5_N_FFT: usize = 2400;
+const V5_HOP_LENGTH: usize = 600;
+const V5_WIN_LENGTH: usize = 2400;
+
 /// Modellfamilie eines Exports. v5 bleibt der Default für alle bestehenden Pakete.
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -113,7 +118,7 @@ pub(crate) struct Config {
     /// Quellzeichen -> ASCII-Symbol; fehlende Einträge sind Identität.
     #[serde(skip)]
     source_map: HashMap<char, char>,
-    /// `symbols[3:]` plus `^`, für `prepare_text_input`.
+    /// Paketsymbole ohne `_`, `~`, `|` plus `^`, falls `symbol_to_id` es enthält.
     #[serde(skip)]
     allowed: HashSet<char>,
     /// Zeichen aus `alphabet`, für die `ext_alph`-Entscheidung.
@@ -224,19 +229,26 @@ impl Config {
         config.validate_audio(path)?;
         config.build_source_tables(path, &char_ids)?;
         config.build_ext_tables(path, &char_ids)?;
+        let has_caret = char_ids.contains_key(&'^');
         config.char_ids = char_ids;
         // Die v5_cis-Symboltabelle beginnt mit `|!'`; ein blindes `skip(3)` würde
         // `!` und `'` verschlucken. `_`, `~` und `|` bleiben Steuerzeichen.
         // mykyta_v2 nutzt `_~` als erste zwei Symbole und kein `|`; `^` gehört
-        // dort nicht zum Alphabet.
+        // dort nicht zum Alphabet und wird auch bei v5 nur behalten, wenn das
+        // Modell ein Symbol dafür hat.
         config.allowed = match config.architecture {
             Architecture::MykytaV2 => config.symbols.chars().skip(2).collect(),
-            Architecture::V5 | Architecture::V4Ua => config
-                .symbols
-                .chars()
-                .filter(|ch| !matches!(ch, '_' | '~' | '|'))
-                .chain(['^'])
-                .collect(),
+            Architecture::V5 | Architecture::V4Ua => {
+                let mut allowed: HashSet<char> = config
+                    .symbols
+                    .chars()
+                    .filter(|ch| !matches!(ch, '_' | '~' | '|'))
+                    .collect();
+                if has_caret {
+                    allowed.insert('^');
+                }
+                allowed
+            }
         };
         config.symbol_count = symbol_count;
         config.speaker_count = speaker_count;
@@ -585,6 +597,20 @@ impl Config {
                 self.max_positions
             )));
         }
+        if self.architecture == Architecture::V5 {
+            for (label, actual, expected) in [
+                ("n_fft", self.n_fft, V5_N_FFT),
+                ("hop_length", self.hop_length, V5_HOP_LENGTH),
+                ("win_length", self.win_length, V5_WIN_LENGTH),
+            ] {
+                if actual != expected {
+                    return Err(Error::model_msg(format!(
+                        "{}: {label} {actual} statt {expected} für v5",
+                        path.display()
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -710,7 +736,8 @@ impl Config {
             .ok_or_else(|| Error::Input(format!("unbekannte Stimme {voice:?}")))
     }
 
-    /// Zeichen, die `prepare_text_input` behält: `symbols[3:]` plus `^`.
+    /// Zeichen, die `prepare_text_input` behält: Paketsymbole ohne `_`, `~`, `|`
+    /// plus `^`, falls `symbol_to_id` es enthält.
     pub(crate) fn allowed_chars(&self) -> &HashSet<char> {
         &self.allowed
     }
@@ -884,9 +911,9 @@ mod tests {
             "symbol_to_id": {"а": 0, "б": 1, "+": 2},
             "speakers": {"baya": 0},
             "sample_rate": 48_000,
-            "n_fft": 16,
-            "hop_length": 4,
-            "win_length": 16,
+            "n_fft": 2400,
+            "hop_length": 600,
+            "win_length": 2400,
             "max_positions": 5000,
             "bert": {
                 "vocab_size": 10,
@@ -1072,9 +1099,9 @@ mod tests {
             "symbol_to_id": {"а": 0, "б": 1, "+": 2},
             "speakers": {"baya": 0},
             "sample_rate": 48000,
-            "n_fft": 16,
-            "hop_length": 4,
-            "win_length": 16,
+            "n_fft": 2400,
+            "hop_length": 600,
+            "win_length": 2400,
             "max_positions": 5000
         });
         let error = v4_from_json(&value)
@@ -1138,9 +1165,9 @@ mod tests {
             "symbol_to_id": {"|": 0, "!": 1, "+": 2, "а": 3, "б": 4, "~": 5},
             "speakers": {"baya": 0},
             "sample_rate": 48_000,
-            "n_fft": 16,
-            "hop_length": 4,
-            "win_length": 16,
+            "n_fft": 2400,
+            "hop_length": 600,
+            "win_length": 2400,
             "max_positions": 5000,
             "alphabet": "аб+",
             "ext_alph": {"aze": {"a": "а", "b": "б"}}
@@ -1208,6 +1235,23 @@ mod tests {
             .expect_err("unbekanntes ext_alph-Ziel muss scheitern")
             .to_string();
         assert!(error.contains("unbekanntes Symbol"), "Fehler: {error}");
+    }
+
+    #[test]
+    fn v5_rejects_wrong_istft_geometry() {
+        for (field, expected) in [("n_fft", 2400), ("hop_length", 600), ("win_length", 2400)] {
+            let mut value = ext_alph_json();
+            let wrong = expected + 2;
+            value[field] = serde_json::json!(wrong);
+            let error =
+                ext_alph_from_json(&value).expect_err("falsche v5-ISTFT-Geometrie muss scheitern");
+            assert!(matches!(&error, Error::Model { .. }), "{field}: {error}");
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!("{field} {wrong} statt {expected}")),
+                "Fehler: {message}"
+            );
+        }
     }
 
     #[test]

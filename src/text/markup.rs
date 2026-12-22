@@ -81,11 +81,21 @@ pub(crate) fn parse_markup(text: &str) -> Result<Markup> {
 /// haben.
 pub(crate) fn split_chunks_markup(text: &str, limit: usize) -> Vec<String> {
     let limit = limit.max(3);
-    let chunks = split_chunks_with_cut(text, limit, avoid_star_cut);
+    let chunks = split_with_markup_cut(text, limit);
     chunks
         .into_iter()
         .flat_map(|chunk| split_overlong_chunk(&chunk, limit))
         .collect()
+}
+
+/// Wie [`split_chunks_with_cut`], verschiebt Schnitte aus Stern-Gruppen heraus
+/// und berechnet die Gruppen einmal je Satz statt bei jedem Schnitt.
+fn split_with_markup_cut(text: &str, limit: usize) -> Vec<String> {
+    split_chunks_with_cut(text, limit, |chars| {
+        let groups = star_groups(chars);
+        let len = chars.len();
+        move |start, cut| avoid_star_cut(&groups, len, start, cut)
+    })
 }
 
 /// Zerlegt einen Chunk, der eine überlange Stern-Gruppe enthält, in gültige
@@ -102,19 +112,19 @@ fn split_overlong_chunk(chunk: &str, limit: usize) -> Vec<String> {
     if overlong.is_empty() {
         // Keine überlange Gruppe: der Chunk sollte bereits passen. Als
         // Sicherheitsnetz bleibt der Klartext-Schnitt.
-        return split_chunks_with_cut(chunk, limit, |_, cut| cut);
+        return split_chunks_with_cut(chunk, limit, |_| |_, cut| cut);
     }
     let mut out = Vec::new();
     let mut cursor = 0;
     for (start, end, star_len) in overlong {
         if start > cursor {
             let prefix: String = chars[cursor..start].iter().collect();
-            out.extend(split_chunks_with_cut(&prefix, limit, avoid_star_cut));
+            out.extend(split_with_markup_cut(&prefix, limit));
         }
         let body = &chars[start + star_len..end - star_len];
         if limit <= 2 * star_len {
             let body: String = body.iter().collect();
-            out.extend(split_chunks_with_cut(&body, limit, |_, cut| cut));
+            out.extend(split_chunks_with_cut(&body, limit, |_| |_, cut| cut));
         } else {
             let marker = "*".repeat(star_len);
             let max_body = limit - 2 * star_len;
@@ -127,36 +137,28 @@ fn split_overlong_chunk(chunk: &str, limit: usize) -> Vec<String> {
     }
     if cursor < chars.len() {
         let suffix: String = chars[cursor..].iter().collect();
-        out.extend(split_chunks_with_cut(&suffix, limit, avoid_star_cut));
+        out.extend(split_with_markup_cut(&suffix, limit));
     }
     out
 }
 
 /// Verschiebt einen Schnitt aus einer Stern-Gruppe heraus: an den Gruppenanfang,
-/// oder bei einer Gruppe am Textanfang hinter ihr Ende. Es wird nur der
-/// Leerraum-Run um den Schnitt untersucht, nicht der ganze Resttext.
-fn avoid_star_cut(chars: &[char], cut: usize) -> usize {
-    if cut == 0 || cut >= chars.len() {
+/// oder bei einer Gruppe am aktuellen Chunkanfang hinter ihr Ende. Die Gruppen
+/// sind einmal je Satz berechnet; die Suche ist binär.
+fn avoid_star_cut(
+    groups: &[(usize, usize, usize)],
+    len: usize,
+    chunk_start: usize,
+    cut: usize,
+) -> usize {
+    if cut == 0 || cut >= len {
         return cut;
     }
-    let run_start = chars[..cut]
-        .iter()
-        .rposition(|ch| ch.is_whitespace())
-        .map_or(0, |index| index + 1);
-    // Eine Gruppe, die `cut` enthält, muss vor `cut` mit `*` beginnen.
-    if !chars[run_start..cut].contains(&'*') {
-        return cut;
-    }
-    let run_end = chars[cut..]
-        .iter()
-        .position(|ch| ch.is_whitespace())
-        .map_or(chars.len(), |index| cut + index);
-    for (start, end, _) in star_groups(&chars[run_start..run_end]) {
-        let start = start + run_start;
-        let end = end + run_start;
-        if start < cut && cut < end {
-            return if start > 0 { start } else { end };
-        }
+    let index = groups.partition_point(|&(start, _, _)| start < cut);
+    if let Some(&(start, end, _)) = index.checked_sub(1).and_then(|i| groups.get(i))
+        && cut < end
+    {
+        return if start > chunk_start { start } else { end };
     }
     cut
 }
@@ -539,6 +541,24 @@ mod tests {
             }
             assert_eq!(clear, body, "{marker}: Inhalt bleibt erhalten");
         }
+    }
+
+    #[test]
+    fn long_markup_input_splits_without_quadratic_rescans() {
+        let groups = 100_000;
+        let text = "*а*".repeat(groups);
+        let chunks = split_chunks_markup(&text, 400);
+        assert!(
+            chunks.iter().all(|chunk| chunk.chars().count() <= 400),
+            "Chunk über dem Limit"
+        );
+        let total: usize = chunks.iter().map(|chunk| chunk.chars().count()).sum();
+        assert_eq!(total, text.chars().count(), "keine Zeichen verloren");
+        let clear: String = chunks
+            .iter()
+            .map(|chunk| parse_markup(chunk).expect("gültiges Markup").clear)
+            .collect();
+        assert_eq!(clear, "а".repeat(groups));
     }
 
     #[test]
