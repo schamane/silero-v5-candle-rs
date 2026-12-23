@@ -1,0 +1,9 @@
+# Ausnahmen für `cargo audit`; jede braucht eine Begründung und eine Bedingung zum Entfernen.
+[advisories]
+ignore = [
+    # ocipkg 0.2.9: Path Traversal beim Entpacken von OCI-Archiven. Nur im
+    # Feature `mkl` als Build-Abhängigkeit von intel-mkl-src 0.8.1 (neueste
+    # Version); ohne `mkl` wird ocipkg nicht gebaut. Entfernen, sobald
+    # intel-mkl-src ocipkg >= 0.4.1 nutzt.
+    "RUSTSEC-2026-0450",
+]

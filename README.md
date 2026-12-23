@@ -44,6 +44,9 @@ Not affiliated with or endorsed by Silero.
   `--no-default-features` for the CPU-only variant.
 - Optional on macOS: Apple Accelerate via `--features accelerate` (CPU BLAS;
   about 1.7–1.9× faster than candle's pure-Rust CPU GEMM on Apple Silicon in earlier measurements, not re-measured).
+- Optional on x86-64: Intel MKL via `--features mkl`. Its build dependency `ocipkg` 0.2.9
+  has a known path-traversal vulnerability (RUSTSEC-2026-0450) and no fixed
+  `intel-mkl-src` release exists. Builds without `mkl` do not use it.
 - Model files under `models/silero-v5-ru/`, `models/silero-v5-cis-ext/`,
   `models/silero-v5-cis-base-nostress/`, `models/silero-v4-ua/` and/or
   `models/mykyta-v2/` (not in git, see below)
