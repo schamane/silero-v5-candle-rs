@@ -27,6 +27,9 @@ pub(crate) enum Architecture {
     MykytaV2,
 }
 
+/// Vokale im Symbolsatz von `mykyta_v2`.
+const MYKYTA_VOWELS: &str = "аеёиоуюяєії";
+
 impl Architecture {
     /// Mel-Bänder des akustischen Ausgangs.
     pub(crate) fn mel_bins(self) -> usize {
@@ -731,19 +734,39 @@ impl Config {
             .collect()
     }
 
-    /// IDs für `|text~` (v5/v4) oder `text.~` (mykyta_v2).
+    /// IDs für `|text~` (v5/v4) oder `text.~` (mykyta_v2; nach einem Konsonanten
+    /// `text:.~`, nach mehreren Punkten `text….~`).
     ///
     /// # Errors
     ///
     /// Gibt einen Fehler zurück, wenn ein Zeichen kein Symbol aus `config.json` ist.
     pub(crate) fn sequence(&self, text: &[char]) -> Result<Vec<u32>> {
         if self.architecture == Architecture::MykytaV2 {
-            let mut ids = Vec::with_capacity(text.len() + 2);
-            for ch in text {
+            // Das Modell spricht beim Lesen des Schlusspunkts oft einen Vokal
+            // nach einem Konsonanten (`парк.` klingt wie `парки`) und nach `..`.
+            // `:` bzw. `…` vor dem Punkt verhindert das; die Melodie bleibt fallend.
+            let body_len = text
+                .iter()
+                .rposition(|ch| !matches!(ch, '.' | ' '))
+                .map_or(0, |last| last + 1);
+            let (body, tail) = text.split_at(body_len);
+            let dots = tail.iter().filter(|ch| **ch == '.').count();
+            let mut ids = Vec::with_capacity(text.len() + 3);
+            for ch in body {
                 ids.push(self.symbol_id(*ch)?);
             }
-            if !matches!(text.last().copied(), Some('.' | '!' | '?')) {
-                ids.push(self.symbol_id('.')?);
+            match body.last() {
+                Some('!' | '?') if dots == 0 => {}
+                last => {
+                    if dots > 1 {
+                        ids.push(self.symbol_id('…')?);
+                    } else if last
+                        .is_some_and(|ch| ch.is_alphabetic() && !MYKYTA_VOWELS.contains(*ch))
+                    {
+                        ids.push(self.symbol_id(':')?);
+                    }
+                    ids.push(self.symbol_id('.')?);
+                }
             }
             ids.push(self.symbol_id('~')?);
             return Ok(ids);

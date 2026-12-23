@@ -471,7 +471,9 @@ or attach it to an already loaded model with
 `Silero::with_ukrainian_dictionary`. With the generated dictionary the Ukrainian
 hard suite reaches **60/60** (46/60 without a dictionary). The context rules in
 `src/text/homographs_uk.rs` and the optional accentor for unknown words work as
-described above. `accent_text`
+described above. After a final consonant the frontend sends `:.` instead of `.`,
+because the model otherwise often adds a vowel (`парк.` sounded like `парки`).
+`accent_text`
 returns source-level lower-cased text preserving apostrophes and punctuation,
 while synthesis uses the filtered model alphabet. The parts/WASM API exposes
 `Silero::load_mykyta_v2_from_parts`, `loadV2` and `loadV2WithDictionary`.

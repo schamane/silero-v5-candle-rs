@@ -235,7 +235,8 @@ fn prepare_v4_text_input(config: &Config, text: &str) -> PreparedText {
 /// Entspricht `prepare_text_input` aus dem Paket: Kleinschreibung, Filter auf
 /// `symbols[2:]`, Whitespace kollabieren. Das Paket ergänzt vor dem `~` einen
 /// Punkt, wenn der Text nicht mit `.`, `!` oder `?` endet; das macht
-/// [`crate::config::Config::sequence`].
+/// [`crate::config::Config::sequence`], das auch den Schlusspunkt nach
+/// Konsonanten anpasst.
 fn prepare_mykyta_v2_text_input(config: &Config, text: &str) -> PreparedText {
     let allowed = config.allowed_chars();
     let mut filtered = String::with_capacity(text.len());
@@ -1155,11 +1156,28 @@ mod tests {
         let ids = config.sequence(&plain.sentence).expect("Sequenz");
         assert_eq!(
             ids.len(),
-            plain.sentence.len() + 2,
-            "Punkt und `~` kommen dazu"
+            plain.sentence.len() + 3,
+            "Doppelpunkt, Punkt und `~` kommen dazu"
         );
         assert_eq!(config.symbol_id('.').expect("Punkt"), ids[ids.len() - 2]);
         assert_eq!(config.symbol_id('~').expect("Tilde"), ids[ids.len() - 1]);
+
+        let framed = |text: &str| -> String {
+            let prepared = prepare_text_input(&config, text);
+            let ids = config.sequence(&prepared.sentence).expect("Sequenz");
+            ids.iter()
+                .map(|id| {
+                    let symbol = |ch: &char| config.symbol_id(*ch).ok() == Some(*id);
+                    config.symbols.chars().find(symbol).expect("Symbol")
+                })
+                .collect()
+        };
+        assert_eq!(framed("парк."), "парк:.~");
+        assert_eq!(framed("парк"), "парк:.~");
+        assert_eq!(framed("парк!"), "парк!~");
+        assert_eq!(framed("парк?"), "парк?~");
+        assert_eq!(framed("парк..."), "парк….~");
+        assert_eq!(framed("вода."), "вода.~");
 
         let filtered = prepare_text_input(&config, "а — б – в");
         assert_eq!(as_string(&filtered.sentence), "а б – в");
