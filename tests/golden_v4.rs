@@ -8,9 +8,24 @@
 use std::fs;
 use std::path::Path;
 
-use candle_core::Device;
+use candle_core::{DType, Device};
 
 use silero_v5_candle::Silero;
+
+/// Grenzen des Hybridpakets gegen das f32-Golden: größte Einzelabweichung und
+/// kleinster Signal-Fehler-Abstand in dB.
+///
+/// Mit f32-Akustik (`--dtype mixed|f32`): gemessen 3,3e-2 und 44 dB. Der größere
+/// Vocoder verstärkt die Mel-Differenz des Ports an einzelnen Stellen.
+const HYBRID_LIMITS_F32: (f32, f32) = (5e-2, 40.0);
+/// Mit f16-Akustik (`--dtype f16`, Standard) kommt der Rundungsfehler dazu.
+const HYBRID_LIMITS_F16: (f32, f32) = (2e-1, 20.0);
+
+fn snr_db(got: &[f32], want: &[f32]) -> f32 {
+    let signal: f32 = want.iter().map(|x| x * x).sum();
+    let noise: f32 = got.iter().zip(want).map(|(a, b)| (a - b).powi(2)).sum();
+    10.0 * (signal / noise.max(f32::MIN_POSITIVE)).log10()
+}
 
 fn skip_or_fail(reason: &str) {
     if std::env::var_os("SILERO_REQUIRE_GOLDEN").is_some() {
@@ -275,4 +290,74 @@ fn v4_ua_attached_dictionary_stresses_known_words() {
         accented.contains("r+uku"),
         "руку nicht aus dem angehängten Wörterbuch betont: {accented:?}"
     );
+}
+
+/// Hybridpaket: v4_ua-Akustik mit dem `mykyta_v2`-Vocoder (R-TTS-46). Das Golden
+/// rechnet mit f32; die Grenzen hängen
+/// deshalb vom Datentyp der Akustik ab.
+#[test]
+fn v4_ua_hybrid_matches_python() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v4_ua-Hybrid-Golden braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua-hybrid");
+    let text_path = dir.join("golden/text.jsonl");
+    if !text_path.is_file() || !dir.join("acoustic.safetensors").is_file() {
+        skip_or_fail("models/silero-v4-ua-hybrid fehlt");
+        return;
+    }
+    let config = fs::read_to_string(dir.join("config.json")).expect("config.json ist lesbar");
+    let weights = fs::read(dir.join("acoustic.safetensors")).expect("Gewichte sind lesbar");
+    let tensors = candle_core::safetensors::load_buffer(&weights, &Device::Cpu)
+        .expect("Gewichte sind gültig");
+    let (max_diff, min_snr) = match tensors["tacotron.lin.weight"].dtype() {
+        DType::F16 => HYBRID_LIMITS_F16,
+        _ => HYBRID_LIMITS_F32,
+    };
+    let mut models = vec![
+        (
+            "CPU",
+            Silero::load_reference_with_device(&dir, &Device::Cpu).expect("Hybrid lädt"),
+        ),
+        (
+            "Parts",
+            Silero::load_v4_ua_from_parts(&config, weights).expect("Hybrid-Parts-Loader lädt"),
+        ),
+    ];
+    let device = silero_v5_candle::default_device();
+    if device.is_metal() {
+        models.push((
+            "Metal",
+            Silero::load_reference_with_device(&dir, &device).expect("Hybrid lädt auf Metal"),
+        ));
+    }
+
+    let lines = fs::read_to_string(&text_path).expect("text.jsonl ist lesbar");
+    let mut checked = 0;
+    for line in lines.lines().filter(|line| !line.trim().is_empty()) {
+        let case: serde_json::Value = serde_json::from_str(line).expect("gültiges JSON");
+        let id = case["id"].as_u64().expect("id");
+        let text = case["text"].as_str().expect("text");
+        let voice = case["voice"].as_str().expect("voice");
+        let golden = candle_core::safetensors::load(
+            dir.join(format!("golden/uk-{id}.safetensors")),
+            &Device::Cpu,
+        )
+        .expect("Hybrid-Golden lädt");
+        let expected = golden["audio"].to_vec1::<f32>().expect("audio als Vektor");
+        for (label, model) in &models {
+            let audio = model.synthesize(text, voice).expect("Hybrid-Synthese");
+            let diff = max_abs_diff(&audio, &expected);
+            let snr = snr_db(&audio, &expected);
+            eprintln!("Hybrid {label} id {id}: {diff:.2e}, SNR {snr:.1} dB");
+            assert!(snr > min_snr, "Hybrid {label} id {id}: SNR {snr} dB");
+            assert!(
+                diff < max_diff,
+                "Hybrid {label} id {id}: {diff} >= {max_diff}"
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked > 0, "kein Hybrid-Fall geprüft");
 }

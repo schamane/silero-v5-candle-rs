@@ -389,6 +389,26 @@ transliteration; explicit `+` marks win. The in-memory/WASM v4 loader
 pass `+` there or attach it with `Silero::with_ukrainian_dictionary` (WASM:
 `loadV4WithDictionary`).
 
+#### `v4_ua` hybrid with the `mykyta_v2` vocoder
+
+The small `v4_ua` vocoder sounds synthetic. `scripts/export_v4_ua_hybrid.py`
+combines the `v4_ua` acoustic model with the larger `mykyta_v2` vocoder. Export
+both source packages first, then run:
+
+```sh
+uv run scripts/export_v4_ua_hybrid.py
+cp models/silero-v4-ua/stress_dict.tsv models/silero-v4-ua-hybrid/   # optional
+cargo run --release --bin silero -- \
+    --model models/silero-v4-ua-hybrid --voice mykyta \
+    --out /tmp/uk-hybrid.wav -- "Моя країна — Україна."
+```
+
+The package is 29 MB (`v4_ua` 35 MB, `mykyta_v2` about 130 MB). Synthesis is
+slower than `v4_ua` and faster than `mykyta_v2`. In listening it is better than
+`v4_ua`, but `mykyta_v2` stays the best voice. `--dtype mixed` keeps the
+acoustic model in f32 (44 MB); in listening it was almost identical. All `v4_ua` loaders accept the
+package, including `loadV4` in WASM.
+
 ### `mykyta_v2` export (Tacotron2, 48 kHz)
 
 The quality winner from the Ukrainian listening tests is the Silero `mykyta_v2`
@@ -511,7 +531,7 @@ cargo test --release --no-default-features --test golden   # same suite on the C
 cargo test --release --no-default-features --features accelerate --test golden
 cargo test --release --test golden_cis        # Ukrainian sentence against the Python reference
 cargo test --release --test golden_cis_nostress   # 2 CIS-base sentences + ext_alph golden against Python
-cargo test --release --test golden_v4              # v4_ua text frontend, parts loader, dictionary and 2 sentences
+cargo test --release --test golden_v4              # v4_ua and hybrid: text frontend, parts loader, dictionary and 2 sentences
 cargo test --release --test golden_mykyta_v2       # Tacotron2 + 48-kHz vocoder, dictionary, CPU/Metal smoke
 cargo test --release --test mykyta_lengths         # 100-char chunking, quiet short phrases, cap error, determinism
 cargo test --release --test golden_accentor_uk    # Ukrainian accentor logits and sentences

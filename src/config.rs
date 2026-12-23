@@ -36,13 +36,20 @@ impl Architecture {
         }
     }
 
-    /// Erwarteter Vocoder-Name in `config.json`.
-    fn vocoder(self) -> &'static str {
+    /// Vocoder, wenn `config.json` kein Feld `vocoder` hat.
+    fn default_vocoder(self) -> VocoderKind {
         match self {
-            Self::V5 => "v5_conv_next_istft",
-            Self::V4Ua => "hifigan_pqmf",
-            Self::MykytaV2 => "hifigan_v2_48k",
+            Self::V5 => VocoderKind::V5ConvNextIstft,
+            Self::V4Ua => VocoderKind::HifiganPqmf,
+            Self::MykytaV2 => VocoderKind::HifiganV2,
         }
+    }
+
+    /// `v4_ua` darf zusätzlich den größeren `mykyta_v2`-Vocoder tragen
+    /// (Hybridpaket, R-TTS-46); sonst ist nur der eigene Vocoder gültig.
+    fn supports_vocoder(self, vocoder: VocoderKind) -> bool {
+        vocoder == self.default_vocoder()
+            || (self == Self::V4Ua && vocoder == VocoderKind::HifiganV2)
     }
 
     /// Name für Fehlermeldungen und Tests.
@@ -52,6 +59,31 @@ impl Architecture {
             Self::V4Ua => "v4_ua",
             Self::MykytaV2 => "mykyta_v2",
         }
+    }
+}
+
+/// Vocoder eines Exports, unabhängig vom akustischen Modell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VocoderKind {
+    V5ConvNextIstft,
+    HifiganPqmf,
+    HifiganV2,
+}
+
+impl VocoderKind {
+    /// Name in `config.json`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::V5ConvNextIstft => "v5_conv_next_istft",
+            Self::HifiganPqmf => "hifigan_pqmf",
+            Self::HifiganV2 => "hifigan_v2_48k",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        [Self::V5ConvNextIstft, Self::HifiganPqmf, Self::HifiganV2]
+            .into_iter()
+            .find(|kind| kind.name() == name)
     }
 }
 
@@ -78,7 +110,7 @@ pub(crate) struct Config {
     /// Modellfamilie; fehlt in allen v5-Paketen und bleibt dort `V5`.
     #[serde(default)]
     pub architecture: Architecture,
-    /// Vocoder-Ausgang; nur zur Validierung gegen [`Architecture::vocoder`].
+    /// Vocoder-Ausgang; nur zur Validierung gegen [`Architecture::supports_vocoder`].
     #[serde(default)]
     vocoder: Option<String>,
     /// Mel-Bänder des akustischen Ausgangs; nur zur Validierung gegen
@@ -417,6 +449,14 @@ impl Config {
         Ok(StressConfig::Uk(accentor))
     }
 
+    /// Vocoder des Pakets; ohne gültiges Feld gilt der Standard der Architektur.
+    pub(crate) fn vocoder_kind(&self) -> VocoderKind {
+        self.vocoder
+            .as_deref()
+            .and_then(VocoderKind::from_name)
+            .unwrap_or_else(|| self.architecture.default_vocoder())
+    }
+
     /// Prüft, dass die Mel-Breite und der Vocoder zur Modellfamilie passen.
     fn validate_architecture(&self, path: &Path) -> Result<()> {
         let expected_mel = self.architecture.mel_bins();
@@ -429,9 +469,10 @@ impl Config {
                 self.architecture
             )));
         }
-        let expected_vocoder = self.architecture.vocoder();
+        let expected_vocoder = self.architecture.default_vocoder().name();
         if let Some(vocoder) = self.vocoder.as_deref()
-            && vocoder != expected_vocoder
+            && !VocoderKind::from_name(vocoder)
+                .is_some_and(|kind| self.architecture.supports_vocoder(kind))
         {
             return Err(Error::model_msg(format!(
                 "{}: Vocoder {vocoder:?} statt {expected_vocoder:?} für {:?}",
@@ -1050,11 +1091,28 @@ mod tests {
     #[test]
     fn v4_ua_from_json_rejects_wrong_vocoder() {
         let mut value = v4_json();
+        for vocoder in ["v5_conv_next_istft", "unbekannt"] {
+            value["vocoder"] = serde_json::json!(vocoder);
+            let error = v4_from_json(&value)
+                .expect_err("Vocoder außerhalb der Architektur muss scheitern")
+                .to_string();
+            assert!(error.contains("statt \"hifigan_pqmf\""), "Fehler: {error}");
+        }
+    }
+
+    #[test]
+    fn v4_ua_accepts_hybrid_vocoder() {
+        let mut value = v4_json();
+        let config = v4_from_json(&value).expect("v4_ua-Standardvocoder");
+        assert_eq!(config.vocoder_kind(), VocoderKind::HifiganPqmf);
         value["vocoder"] = serde_json::json!("hifigan_v2_48k");
-        let error = v4_from_json(&value)
-            .expect_err("Vocoder außerhalb der Architektur muss scheitern")
-            .to_string();
-        assert!(error.contains("statt \"hifigan_pqmf\""), "Fehler: {error}");
+        let config = v4_from_json(&value).expect("v4_ua-Hybrid");
+        assert_eq!(config.architecture(), Architecture::V4Ua);
+        assert_eq!(config.vocoder_kind(), VocoderKind::HifiganV2);
+        assert!(
+            !Architecture::MykytaV2.supports_vocoder(VocoderKind::HifiganPqmf),
+            "der Tausch gilt nur in eine Richtung"
+        );
     }
 
     #[test]

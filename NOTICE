@@ -44,6 +44,9 @@ Model packages (not distributed with this repository)
 - v5_6_ru.pt (scripts/export_silero_v5_6.py): CC BY-NC-SA 4.0.
 - v4_ua.pt (scripts/export_silero_v4_ua.py): CC BY-NC-SA 4.0, see README.
 - v22_mykyta_48k.pt (scripts/export_mykyta_v2.py): CC BY-NC-SA 4.0, see README.
+- v4_ua hybrid (scripts/export_v4_ua_hybrid.py): an adaptation that combines
+  weights of v4_ua.pt and v22_mykyta_48k.pt with rescaled mel output,
+  CC BY-NC-SA 4.0, see README.
   The upstream README abbreviates the main model license as "CC-NC-BY"; the
   authoritative upstream LICENSE file is CC BY-NC-SA 4.0.
 - v5_cis_base_nostress.pt: MIT (LICENSE_CIS in silero-models),

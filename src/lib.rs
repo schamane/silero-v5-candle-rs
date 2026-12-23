@@ -30,7 +30,7 @@ use acoustic::forward::Acoustic;
 #[cfg(not(feature = "test-util"))]
 use acoustic::forward::AcousticOutput;
 use acoustic::tacotron2::{MAX_DECODER_STEPS, Tacotron2};
-use config::{Architecture, Config, StressConfig};
+use config::{Architecture, Config, StressConfig, VocoderKind};
 use error::{io_at, stage};
 use text::accentor::{AccentOptions, Accentor};
 use text::accentor_simple::SimpleAccentor;
@@ -254,6 +254,7 @@ enum AcousticModel {
 
 /// Vocoder eines Pakets. v5 erzeugt ein Spektrum und macht die ISTFT in Rust;
 /// v4_ua und mykyta_v2 erzeugen die 48-kHz-Wellenform direkt im HiFi-GAN/PQMF.
+/// Das v4_ua-Hybridpaket kombiniert `FastPitch` mit `MykytaV2` (R-TTS-46).
 enum VocoderModel {
     V5(V5Vocoder),
     V4(HifiGan),
@@ -276,10 +277,10 @@ impl WindowSource<'_> {
 }
 
 impl VocoderModel {
-    /// Lädt den Vocoder passend zur Architektur; `window` wird nur für v5 gelesen.
+    /// Lädt den Vocoder, den die Konfiguration nennt; `window` wird nur für v5 gelesen.
     fn load(vb: &VarBuilder, config: &Config, window: WindowSource<'_>) -> Result<Self> {
-        match config.architecture() {
-            Architecture::V5 => {
+        match config.vocoder_kind() {
+            VocoderKind::V5ConvNextIstft => {
                 let backbone = Backbone::load(vb.pp("vocoder.backbone"))
                     .map_err(|e| Error::model("vocoder", e))?;
                 let window = window.load(config.win_length)?;
@@ -293,10 +294,10 @@ impl VocoderModel {
                 .map_err(|e| Error::model("vocoder.head", e))?;
                 Ok(Self::V5(V5Vocoder { backbone, head }))
             }
-            Architecture::V4Ua => Ok(Self::V4(
+            VocoderKind::HifiganPqmf => Ok(Self::V4(
                 HifiGan::load(vb.pp("vocoder")).map_err(|e| Error::model("vocoder", e))?,
             )),
-            Architecture::MykytaV2 => Ok(Self::MykytaV2(
+            VocoderKind::HifiganV2 => Ok(Self::MykytaV2(
                 HifiGanV2::load(vb.pp("vocoder")).map_err(|e| Error::model("vocoder", e))?,
             )),
         }
@@ -1213,12 +1214,17 @@ impl Silero {
         .map_err(stage("akustik"))
     }
 
-    /// v4_ua: Akustik und HiFi-GAN komplett unter der Metal-Sperre.
-    fn run_v4(&self, vocoder: &HifiGan, ids: &[u32], voice: Voice) -> Result<Vec<f32>> {
+    /// v4_ua: Akustik und HiFi-GAN komplett unter der Metal-Sperre. `vocode` ist
+    /// der eigene Vocoder oder im Hybridpaket der von `mykyta_v2`.
+    fn run_v4(
+        &self,
+        vocode: impl Fn(&Tensor) -> candle_core::Result<Tensor>,
+        ids: &[u32],
+        voice: Voice,
+    ) -> Result<Vec<f32>> {
         let _metal = metal_guard(&self.device);
         let output = self.acoustic_stage(ids, voice, None)?;
-        vocoder
-            .forward(&output.mel)
+        vocode(&output.mel)
             .map_err(stage("vocoder"))?
             .squeeze(0)
             .map_err(stage("vocoder"))?
@@ -1243,17 +1249,15 @@ impl Silero {
     }
 
     /// mykyta_v2: Tacotron2 und der 48-kHz-Vocoder unter der Metal-Sperre.
-    fn run_mykyta_v2(&self, vocoder: &HifiGanV2, ids: &[u32]) -> Result<Vec<f32>> {
+    fn run_mykyta_v2(
+        &self,
+        acoustic: &Tacotron2,
+        vocoder: &HifiGanV2,
+        ids: &[u32],
+    ) -> Result<Vec<f32>> {
         let (audio, mel_lengths, hit_cap) = {
             let _metal = metal_guard(&self.device);
-            let output = match &self.acoustic {
-                AcousticModel::Tacotron2(model) => model.forward(ids).map_err(stage("akustik"))?,
-                AcousticModel::FastPitch(_) => {
-                    return Err(Error::Input(
-                        "mykyta_v2 vocoder requires the Tacotron2 acoustic model".into(),
-                    ));
-                }
-            };
+            let output = acoustic.forward(ids).map_err(stage("akustik"))?;
             let audio = vocoder
                 .forward(&output.mel)
                 .map_err(stage("vocoder"))?
@@ -1301,9 +1305,12 @@ impl Silero {
         let ids = self.config.sequence(&accented.accented)?;
         let conditions = self.markup_conditions(input, &ids, &accented.accented)?;
         match &self.vocoder {
-            VocoderModel::V4(vocoder) => self.run_v4(vocoder, &ids, voice),
+            VocoderModel::V4(vocoder) => self.run_v4(|mel| vocoder.forward(mel), &ids, voice),
             VocoderModel::V5(vocoder) => self.run_v5(vocoder, &ids, voice, conditions.as_ref()),
-            VocoderModel::MykytaV2(vocoder) => self.run_mykyta_v2(vocoder, &ids),
+            VocoderModel::MykytaV2(vocoder) => match &self.acoustic {
+                AcousticModel::Tacotron2(acoustic) => self.run_mykyta_v2(acoustic, vocoder, &ids),
+                AcousticModel::FastPitch(_) => self.run_v4(|mel| vocoder.forward(mel), &ids, voice),
+            },
         }
     }
 
