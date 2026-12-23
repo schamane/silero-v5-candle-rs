@@ -361,3 +361,139 @@ fn v4_ua_hybrid_matches_python() {
     }
     assert!(checked > 0, "kein Hybrid-Fall geprüft");
 }
+
+/// Hybridpaket aus Speicherpuffern, ohne Wörterbuch und Akzentor; `None`
+/// überspringt den Test.
+fn hybrid_parts_model() -> Option<Silero> {
+    if cfg!(debug_assertions) {
+        skip_or_fail("Akzentor-Parts-Test braucht --release");
+        return None;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua-hybrid");
+    for file in [
+        "config.json",
+        "acoustic.safetensors",
+        "stress_dict.tsv",
+        "accentor.safetensors",
+        "ngrams.txt",
+    ] {
+        if !dir.join(file).is_file() {
+            skip_or_fail(&format!("{} fehlt", dir.join(file).display()));
+            return None;
+        }
+    }
+    let config = fs::read_to_string(dir.join("config.json")).expect("config.json ist lesbar");
+    let weights = fs::read(dir.join("acoustic.safetensors")).expect("Gewichte sind lesbar");
+    Some(Silero::load_v4_ua_from_parts(&config, weights).expect("Hybrid-Parts-Loader lädt"))
+}
+
+/// Der angehängte Akzentor macht den Parts-Loader gleich mit `Silero::load`
+/// (R-TTS-47).
+#[test]
+fn v4_ua_parts_accentor_matches_native_load() {
+    let Some(model) = hybrid_parts_model() else {
+        return;
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua-hybrid");
+    let tsv = fs::read_to_string(dir.join("stress_dict.tsv")).expect("stress_dict.tsv ist lesbar");
+    let accentor = fs::read(dir.join("accentor.safetensors")).expect("Akzentor ist lesbar");
+    let ngrams = fs::read_to_string(dir.join("ngrams.txt")).expect("ngrams.txt ist lesbar");
+    // Unbekanntes Wort, Wörterbuchwort und eine Marke, die dem Wörterbuch
+    // (`в+оду`) widerspricht.
+    let text = "Я спрацює за руку і вод+у.";
+    let accent = |model: &Silero| model.accent_text(text, "mykyta").expect("Betonung");
+    let unknown = |accented: &str| {
+        accented
+            .split_whitespace()
+            .nth(1)
+            .expect("zweites Wort")
+            .to_owned()
+    };
+
+    let native = accent(&Silero::load_with_device(&dir, &Device::Cpu).expect("Hybrid lädt"));
+    let model = model
+        .with_ukrainian_dictionary(&tsv)
+        .expect("Wörterbuch wird angehängt");
+    let without = accent(&model);
+    let model = model
+        .with_ukrainian_accentor(&accentor, &ngrams)
+        .expect("Akzentor wird angehängt");
+    let with = accent(&model);
+
+    assert_eq!(with, native);
+    assert_ne!(without, native, "der Test unterscheidet den Akzentor nicht");
+    assert!(
+        !unknown(&without).contains('+'),
+        "unbekanntes Wort schon ohne Akzentor betont: {without:?}"
+    );
+    assert!(
+        unknown(&with).contains('+'),
+        "unbekanntes Wort nicht betont: {with:?}"
+    );
+    assert!(
+        with.contains("r+uku") && with.contains("vod+u"),
+        "Wörterbuch oder explizite Marke verloren: {with:?}"
+    );
+}
+
+fn accentor_error(model: Silero, accentor: &[u8], ngrams: &str) -> String {
+    let Err(error) = model.with_ukrainian_accentor(accentor, ngrams) else {
+        panic!("with_ukrainian_accentor muss scheitern");
+    };
+    error.to_string()
+}
+
+#[test]
+fn v4_ua_accentor_requires_attached_dictionary() {
+    let Some(model) = hybrid_parts_model() else {
+        return;
+    };
+    // Leere Puffer: die Prüfung auf das Wörterbuch muss vor dem Parsen greifen.
+    let error = accentor_error(model, &[], "");
+    assert!(
+        error.contains("with_ukrainian_accentor") && error.contains("with_ukrainian_dictionary"),
+        "Fehler nennt die Voraussetzung nicht: {error}"
+    );
+}
+
+#[test]
+fn v4_ua_accentor_rejects_empty_parts() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("Akzentor-Parts-Test braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v4-ua-hybrid");
+    let with_dictionary = || {
+        hybrid_parts_model().map(|model| {
+            model
+                .with_ukrainian_dictionary("вода\t4\n")
+                .expect("Wörterbuch wird angehängt")
+        })
+    };
+    let Some(model) = with_dictionary() else {
+        return;
+    };
+    let ngrams = fs::read_to_string(dir.join("ngrams.txt")).expect("ngrams.txt ist lesbar");
+    let error = accentor_error(model, &[], &ngrams);
+    assert!(error.contains("accentor.safetensors"), "{error}");
+
+    let accentor = fs::read(dir.join("accentor.safetensors")).expect("Akzentor ist lesbar");
+    let error = accentor_error(with_dictionary().expect("Modell lädt"), &accentor, "");
+    assert!(error.contains("ngrams"), "{error}");
+}
+
+#[test]
+fn v5_rejects_ukrainian_accentor_fallback() {
+    if cfg!(debug_assertions) {
+        skip_or_fail("v5-Akzentortest braucht --release");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/silero-v5-cis-base-nostress");
+    if !dir.join("acoustic.safetensors").is_file() {
+        skip_or_fail("models/silero-v5-cis-base-nostress fehlt");
+        return;
+    }
+    let model = Silero::load_with_device(&dir, &Device::Cpu).expect("v5-Modell lädt");
+    let error = accentor_error(model, &[], "");
+    assert!(error.contains("with_ukrainian_accentor"), "{error}");
+}

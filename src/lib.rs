@@ -611,6 +611,33 @@ impl Silero {
         Ok(self)
     }
 
+    /// Hängt den n-Gramm-Akzentor (`accentor.safetensors` und `ngrams.txt`) als
+    /// Rückfall an das Wörterbuch eines `v4_ua`- oder `mykyta_v2`-Modells. Für
+    /// WASM und andere Aufrufer ohne Dateisystem; `Silero::load` liest die
+    /// Dateien automatisch aus dem Modellverzeichnis.
+    ///
+    /// Nach [`Silero::with_ukrainian_dictionary`] aufrufen. Betont werden nur
+    /// noch unmarkierte Wörter mit mindestens zwei Vokalen; vorhandene
+    /// `+`-Marken und das Wörterbuch haben Vorrang.
+    /// [`StressOptions::skip_clitics`] gilt auch hier. Die Methode ersetzt einen
+    /// bereits geladenen Rückfall.
+    ///
+    /// # Errors
+    ///
+    /// Gibt [`Error::Model`] zurück, wenn kein `v4_ua`- oder `mykyta_v2`-Paket
+    /// mit angehängtem Wörterbuch vorliegt, oder wenn Formen, Anzahl oder
+    /// Schichtkette des Akzentors nicht passen.
+    pub fn with_ukrainian_accentor(mut self, accentor: &[u8], ngrams: &str) -> Result<Self> {
+        let Some(StressModel::Dictionary { fallback, .. }) = &mut self.stress else {
+            return Err(Error::model_msg(
+                "with_ukrainian_accentor expects a v4_ua or mykyta_v2 package with an \
+                 attached dictionary; call with_ukrainian_dictionary first",
+            ));
+        };
+        *fallback = Some(UkrainianAccentor::from_parts(accentor, ngrams)?);
+        Ok(self)
+    }
+
     /// Setzt Optionen für den ukrainischen Stresspfad (etwa Klitika oder die
     /// Ein-Vokal-Regel). Ohne Aufruf gelten die Python-Golden-Defaults.
     ///
@@ -697,7 +724,9 @@ impl Silero {
     ///
     /// Optionales `stress_dict.tsv` wird hier nicht gelesen; der Aufrufer
     /// markiert die Betonung mit `+` oder ruft
-    /// [`Silero::with_ukrainian_dictionary`] auf.
+    /// [`Silero::with_ukrainian_dictionary`] auf. Danach kann
+    /// [`Silero::with_ukrainian_accentor`] den Akzentor für Wörter außerhalb
+    /// des Wörterbuchs anhängen.
     ///
     /// # Errors
     ///
@@ -738,7 +767,9 @@ impl Silero {
     ///
     /// Optionales `stress_dict.tsv` wird hier nicht gelesen; der Aufrufer
     /// markiert die Betonung mit `+` oder ruft
-    /// [`Silero::with_ukrainian_dictionary`] auf.
+    /// [`Silero::with_ukrainian_dictionary`] auf. Danach kann
+    /// [`Silero::with_ukrainian_accentor`] den Akzentor für Wörter außerhalb
+    /// des Wörterbuchs anhängen.
     ///
     /// # Errors
     ///

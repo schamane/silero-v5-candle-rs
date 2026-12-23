@@ -219,6 +219,28 @@ impl UkSilero {
         Ok(Self::from_model(model, speakable))
     }
 
+    /// Loads a `v4_ua` export with the Ukrainian `stress_dict.tsv` and the
+    /// n-gram accentor (`accentor.safetensors`, `ngrams.txt`), which stresses
+    /// words missing from the dictionary. Explicit `+` marks and the dictionary
+    /// take precedence.
+    #[wasm_bindgen(js_name = loadV4WithDictionaryAndAccentor)]
+    pub fn load_v4_with_dictionary_and_accentor(
+        config_json: String,
+        acoustic: Vec<u8>,
+        accentor: Vec<u8>,
+        ngrams: String,
+        dictionary: String,
+    ) -> Result<UkSilero, JsValue> {
+        let speakable = Speakable::from_config(ModelFamily::V4, &config_json)?;
+        let model = Silero::load_v4_ua_from_parts(&config_json, acoustic)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?
+            .with_ukrainian_dictionary(&dictionary)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?
+            .with_ukrainian_accentor(&accentor, &ngrams)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self::from_model(model, speakable))
+    }
+
     /// Loads a dedicated `mykyta_v2` export from `config.json` and
     /// `acoustic.safetensors`.
     #[wasm_bindgen(js_name = loadV2)]

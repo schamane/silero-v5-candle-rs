@@ -217,6 +217,42 @@ fn mykyta_accentor_fallback_stresses_unknown_words() {
     check(&model);
 }
 
+/// Derselbe Rückfall für Aufrufer ohne Dateisystem: Parts-Loader, Wörterbuch,
+/// Akzentor.
+#[test]
+fn mykyta_parts_accentor_stresses_unknown_words() {
+    if cfg!(debug_assertions) {
+        skip("Test braucht --release (Modelllast)");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2");
+    for file in [
+        "config.json",
+        "acoustic.safetensors",
+        "stress_dict.tsv",
+        "accentor.safetensors",
+        "ngrams.txt",
+    ] {
+        if !dir.join(file).is_file() {
+            skip(&format!("{} fehlt", dir.join(file).display()));
+            return;
+        }
+    }
+    let read = |file: &str| fs::read_to_string(dir.join(file)).expect("Datei ist lesbar");
+    let bytes = |file: &str| fs::read(dir.join(file)).expect("Datei ist lesbar");
+    let model =
+        Silero::load_mykyta_v2_from_parts(&read("config.json"), bytes("acoustic.safetensors"))
+            .expect("Parts-Loader lädt")
+            .with_ukrainian_dictionary(&read("stress_dict.tsv"))
+            .expect("Wörterbuch wird angehängt")
+            .with_ukrainian_accentor(&bytes("accentor.safetensors"), &read("ngrams.txt"))
+            .expect("Akzentor wird angehängt");
+    let accented = model
+        .accent_text("Я «спрацює» на спрацю+є", "mykyta")
+        .expect("Betonung");
+    assert_eq!(accented, "я «спрац+ює» на спрацю+є");
+}
+
 #[test]
 fn uk_v5_hard_suite_keeps_60_of_60_with_attached_dictionary() {
     if cfg!(debug_assertions) {

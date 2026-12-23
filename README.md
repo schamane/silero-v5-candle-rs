@@ -378,7 +378,8 @@ The dedicated Ukrainian `v4_ua` package is exported with
 HiFi-GAN/PQMF waveform. The v4 text frontend, loader, acoustic/predictor path and
 48 kHz vocoder run through `Silero::load`; `synthesize` and `synthesize_text`
 work. The WASM bridge loads v4 with `loadV4(config, acoustic)` or, with a
-UTF-8 dictionary, `loadV4WithDictionary(config, acoustic, dictionary)`; the
+UTF-8 dictionary, `loadV4WithDictionary(config, acoustic, dictionary)`.
+`loadV4WithDictionaryAndAccentor` also adds the accentor for unknown words. The
 model directory is gitignored.
 
 ```sh
@@ -414,6 +415,12 @@ Russian words). The in-memory/WASM v4 loader
 pass `+` there or attach it with `Silero::with_ukrainian_dictionary` (WASM:
 `loadV4WithDictionary`).
 
+The parts loaders do not load the accentor. Attach the dictionary first. Then
+call `Silero::with_ukrainian_accentor(accentor, ngrams)` with the bytes of
+`accentor.safetensors` and the text of `ngrams.txt`. This works for `v4_ua`, the
+hybrid and `mykyta_v2`. In WASM, use `loadV4WithDictionaryAndAccentor(config,
+acoustic, accentor, ngrams, dictionary)` for `v4_ua` and the hybrid.
+
 #### `v4_ua` hybrid with the `mykyta_v2` vocoder
 
 The small `v4_ua` vocoder sounds synthetic. `scripts/export_v4_ua_hybrid.py`
@@ -432,7 +439,7 @@ The package is 29 MB (`v4_ua` 35 MB, `mykyta_v2` about 130 MB). Synthesis is
 slower than `v4_ua` and faster than `mykyta_v2`. In listening it is better than
 `v4_ua`, but `mykyta_v2` stays the best voice. `--dtype mixed` keeps the
 acoustic model in f32 (44 MB); in listening it was almost identical. All `v4_ua` loaders accept the
-package, including `loadV4` in WASM.
+package, including `loadV4` and `loadV4WithDictionaryAndAccentor` in WASM.
 
 ### `mykyta_v2` export (Tacotron2, 48 kHz)
 
@@ -476,7 +483,10 @@ because the model otherwise often adds a vowel (`парк.` sounded like `пар
 `accent_text`
 returns source-level lower-cased text preserving apostrophes and punctuation,
 while synthesis uses the filtered model alphabet. The parts/WASM API exposes
-`Silero::load_mykyta_v2_from_parts`, `loadV2` and `loadV2WithDictionary`.
+`Silero::load_mykyta_v2_from_parts`, `loadV2` and `loadV2WithDictionary`. The
+Rust parts API adds the accentor with `Silero::with_ukrainian_accentor` after
+`with_ukrainian_dictionary`. The WASM bridge has no accentor export for
+`mykyta_v2`.
 Details: [`docs/mykyta-v2-port.md`](docs/mykyta-v2-port.md).
 
 ### Ukrainian listening test
@@ -749,7 +759,10 @@ For v5, the constructor takes config, acoustic, `istft_window.safetensors`,
 `accentor.safetensors` and `ngrams.txt`; `loadUkWithDictionary(config, acoustic,
 istft_window, accentor, ngrams, dictionary)` additionally attaches a UTF-8
 `stress_dict.tsv`. For v4, use `loadV4(config, acoustic)` or
-`loadV4WithDictionary(config, acoustic, dictionary)`. For mykyta_v2 use
+`loadV4WithDictionary(config, acoustic, dictionary)`.
+`loadV4WithDictionaryAndAccentor(config, acoustic, accentor, ngrams,
+dictionary)` also stresses unknown words with two or more vowels, for `v4_ua`
+and the hybrid. For mykyta_v2 use
 `loadV2(config, acoustic)` or `loadV2WithDictionary(config, acoustic,
 dictionary)`. `hasAccentorFor(voice)` and `voices()` (JSON array) expose the
 accentor gating and speaker list; `warnings(text, voice)` returns a JSON array
@@ -761,7 +774,13 @@ The optional Ukrainian `stress_dict.tsv` is 12.1 MB raw (542,260 entries,
 1.94 MB gzip / 1.54 MB zstd) and adds about 43 ms to a native model load. It is
 an optional asset for the dictionary loaders, not part of the WASM module
 itself: fetch and decompress it lazily, then pass the UTF-8 text to
-`loadUkWithDictionary`, `loadV4WithDictionary` or `loadV2WithDictionary`.
+`loadUkWithDictionary`, `loadV4WithDictionary`,
+`loadV4WithDictionaryAndAccentor` or `loadV2WithDictionary`.
+
+The accentor for unknown words needs two more assets:
+`accentor.safetensors` (8,438,448 bytes) and `ngrams.txt` (1,114,168 bytes).
+Together they are 9,552,616 bytes raw and about 2.8 MB with gzip. Configure the
+server to compress `.safetensors` files. Otherwise it sends them raw.
 
 ```sh
 cargo build --manifest-path wasm/Cargo.toml \

@@ -19,6 +19,8 @@ decides whether the player should enable it (`listening/clitics-exp.sh`,
 `make listen-clitics`). The Piper female voice is available through both
 `scripts/piper_uk.sh` and `silero --engine piper`. WASM can load v5, v4_ua and
 mykyta_v2 (`new`, `loadUkWithDictionary`, `loadV4*`, `loadV2*`).
+`loadV4WithDictionaryAndAccentor` also loads the accentor fallback for unknown
+words (v4_ua and hybrid).
 
 ## Goal
 
@@ -135,6 +137,9 @@ README/SPEC.
   `load_reference*` stays dictionary-free for the Python goldens.
 - Done: WASM loaders `loadUkWithDictionary`, `loadV4WithDictionary` and
   `loadV2WithDictionary` exist.
+- Done: `Silero::with_ukrainian_accentor` attaches the accentor fallback from
+  memory (v4_ua and mykyta_v2). `loadV4WithDictionaryAndAccentor` exposes it in
+  WASM for v4_ua and the hybrid. There is no mykyta_v2 WASM variant.
 - Done (2026-12-17): measured the UK dictionary and WASM payload:
   `stress_dict.tsv` is 12,117,123 bytes (542,260 entries), 1,936,694 bytes gzip
   and 1,540,130 bytes zstd; the release WASM module is 3,973,671 bytes raw
@@ -192,7 +197,8 @@ Effort: 0.5–1 day. Files: `src/text/accentor_uk.rs`, tests.
 Update 2026-12-23: the rules now cover pronouns after prepositions, about 60
 genitive/plural nouns, lexical homographs and dictionary corrections (SPEC
 R-TTS-47). Held-out homograph suite: 132/260 before, 239/260 after. The n-gram
-accentor is an optional fallback for unknown words in `v4_ua`/`mykyta_v2`.
+accentor is an optional fallback for unknown words in `v4_ua`/`mykyta_v2`. Parts
+loaders attach it with `Silero::with_ukrainian_accentor`.
 
 Acceptance: 60/60 on the Ukrainian hard suite with dictionary; no false
 positives on the normal corpus; rules covered by tests.
@@ -260,7 +266,8 @@ transliteration; explicit `+` marks win. The unit test
 `tests/golden_v4.rs` checks the complete text-to-audio path, the parts loader and
 the dictionary against the Python goldens (`prepared` exact, audio within 1e-2).
 Licence/attribution is recorded in `NOTICE`, `legal/` and README. WASM
-dictionary loading is available as `loadV4WithDictionary`; `tests/golden_v4.rs`
+dictionary loading is available as `loadV4WithDictionary`, and with the accentor
+fallback as `loadV4WithDictionaryAndAccentor`; `tests/golden_v4.rs`
 covers the v4 dictionary path, while `tests/stress_hard.rs` pins the v5 and
 mykyta_v2 hard suites.
 
