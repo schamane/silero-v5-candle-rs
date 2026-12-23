@@ -208,9 +208,12 @@ enum StressModel {
     },
     /// `v5_cis_base_nostress`: ein Akzentor ohne Homograph-Löser.
     Uk(UkrainianAccentor),
-    /// `v4_ua`/`mykyta_v2`: optionales ukrainisches Stresswörterbuch, keine
-    /// n-Gramm-Gewichte.
-    Dictionary(StressDictionary),
+    /// `v4_ua`/`mykyta_v2`: ukrainisches Stresswörterbuch; liegen auch
+    /// Akzentor-Gewichte im Paket, betonen sie Wörter außerhalb des Wörterbuchs.
+    Dictionary {
+        dictionary: StressDictionary,
+        fallback: Option<UkrainianAccentor>,
+    },
 }
 
 /// v5-Vocoder: ConvNeXt-Backbone, Spektrum-Kopf und ISTFT.
@@ -587,7 +590,14 @@ impl Silero {
             Architecture::V4Ua | Architecture::MykytaV2
         ) {
             let dictionary = StressDictionary::from_uk_tsv(tsv.to_owned())?;
-            self.stress = Some(StressModel::Dictionary(dictionary));
+            let fallback = match self.stress.take() {
+                Some(StressModel::Dictionary { fallback, .. }) => fallback,
+                _ => None,
+            };
+            self.stress = Some(StressModel::Dictionary {
+                dictionary,
+                fallback,
+            });
             return Ok(self);
         }
         let Some(StressModel::Uk(accentor)) = &mut self.stress else {
@@ -817,7 +827,13 @@ impl Silero {
             }
             StressConfig::None => match config.architecture() {
                 Architecture::V4Ua | Architecture::MykytaV2 if with_dictionary => {
-                    StressDictionary::load_uk(dir)?.map(StressModel::Dictionary)
+                    match StressDictionary::load_uk(dir)? {
+                        Some(dictionary) => Some(StressModel::Dictionary {
+                            dictionary,
+                            fallback: UkrainianAccentor::load_optional(dir)?,
+                        }),
+                        None => None,
+                    }
                 }
                 Architecture::V4Ua | Architecture::V5 | Architecture::MykytaV2 => None,
             },
@@ -848,11 +864,17 @@ impl Silero {
         }
     }
 
-    fn dictionary_accent(&self, dictionary: &StressDictionary, text: &[char]) -> Vec<char> {
-        if self.stress_options.skip_clitics {
-            dictionary.accent_uk_with_clitics(text, true)
-        } else {
-            dictionary.accent_uk(text)
+    fn dictionary_accent(
+        &self,
+        dictionary: &StressDictionary,
+        fallback: Option<&UkrainianAccentor>,
+        text: &[char],
+    ) -> Vec<char> {
+        let skip_clitics = self.stress_options.skip_clitics;
+        let stressed = dictionary.accent_uk_with_clitics(text, skip_clitics);
+        match fallback {
+            Some(accentor) => accentor.accent_unknown_words(&stressed, skip_clitics),
+            None => stressed,
         }
     }
 
@@ -863,10 +885,14 @@ impl Silero {
 
     fn prepare_text_normalized(&self, text: &str, voice: Option<&str>) -> PreparedText {
         let lang = voice.and_then(|voice| voice.split('_').next());
-        if let Some(StressModel::Dictionary(dictionary)) = &self.stress {
+        if let Some(StressModel::Dictionary {
+            dictionary,
+            fallback,
+        }) = &self.stress
+        {
             let source: Vec<char> = text.chars().collect();
             let accented: String = self
-                .dictionary_accent(dictionary, &source)
+                .dictionary_accent(dictionary, fallback.as_ref(), &source)
                 .into_iter()
                 .collect();
             prepare_text_input_lang(&self.config, &accented, lang)
@@ -954,7 +980,7 @@ impl Silero {
             return false;
         }
         match &self.stress {
-            Some(StressModel::Ru { .. } | StressModel::Dictionary(_)) => true,
+            Some(StressModel::Ru { .. } | StressModel::Dictionary { .. }) => true,
             Some(StressModel::Uk(_)) => {
                 self.config.accentor_matches(voice)
                     || self
@@ -1005,9 +1031,10 @@ impl Silero {
             let normalized = self.normalized_input(text, Some(voice));
             let lowered = lower_collapsed_chars(&normalized);
             let accented_source = match &self.stress {
-                Some(StressModel::Dictionary(dictionary)) => {
-                    self.dictionary_accent(dictionary, &lowered)
-                }
+                Some(StressModel::Dictionary {
+                    dictionary,
+                    fallback,
+                }) => self.dictionary_accent(dictionary, fallback.as_ref(), &lowered),
                 _ => lowered,
             };
             let source: String = accented_source.iter().collect();
@@ -1184,7 +1211,7 @@ impl Silero {
                 };
                 Cow::Owned(accented)
             }
-            Some(StressModel::Uk(_)) | Some(StressModel::Dictionary(_)) | None => {
+            Some(StressModel::Uk(_)) | Some(StressModel::Dictionary { .. }) | None => {
                 Cow::Borrowed(sentence)
             }
         };

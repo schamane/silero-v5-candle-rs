@@ -1,0 +1,2082 @@
+[
+ {
+  "id": "d000",
+  "text": "Лікар не відпускав її руки до самого ранку.",
+  "target": "руки",
+  "gold": "рук+и",
+  "category": "gen-sg",
+  "note": "hand, gen sg"
+ },
+ {
+  "id": "d001",
+  "text": "На малюнку хлопчика було намальовано три руки.",
+  "target": "руки",
+  "gold": "рук+и",
+  "category": "numeral",
+  "note": "hand, gen sg"
+ },
+ {
+  "id": "d002",
+  "text": "Перед обідом обов'язково вимий руки з милом.",
+  "target": "руки",
+  "gold": "р+уки",
+  "category": "nom-pl",
+  "note": "hands, pl"
+ },
+ {
+  "id": "d003",
+  "text": "Його натруджені руки лежали на колінах.",
+  "target": "руки",
+  "gold": "р+уки",
+  "category": "nom-pl",
+  "note": "hands, pl"
+ },
+ {
+  "id": "d004",
+  "text": "У табуретки залишилися тільки дві ноги.",
+  "target": "ноги",
+  "gold": "ног+и",
+  "category": "numeral",
+  "note": "leg, gen sg"
+ },
+ {
+  "id": "d005",
+  "text": "У старого стільця бракувало однієї ноги.",
+  "target": "ноги",
+  "gold": "ног+и",
+  "category": "gen-sg",
+  "note": "leg, gen sg"
+ },
+ {
+  "id": "d006",
+  "text": "Після довгої прогулянки в мене гудуть ноги.",
+  "target": "ноги",
+  "gold": "н+оги",
+  "category": "nom-pl",
+  "note": "legs, pl"
+ },
+ {
+  "id": "d007",
+  "text": "Витри ноги, перш ніж заходити до хати.",
+  "target": "ноги",
+  "gold": "н+оги",
+  "category": "nom-pl",
+  "note": "legs, pl"
+ },
+ {
+  "id": "d008",
+  "text": "Рішення голови комісії оскаржити вже неможливо.",
+  "target": "голови",
+  "gold": "голов+и",
+  "category": "gen-sg",
+  "note": "head, gen sg"
+ },
+ {
+  "id": "d009",
+  "text": "Від утоми в неї з голови вилетіло все.",
+  "target": "голови",
+  "gold": "голов+и",
+  "category": "gen-sg",
+  "note": "head, gen sg"
+ },
+ {
+  "id": "d010",
+  "text": "Усі голови повернулися до відчинених дверей.",
+  "target": "голови",
+  "gold": "г+олови",
+  "category": "nom-pl",
+  "note": "heads, pl"
+ },
+ {
+  "id": "d011",
+  "text": "Глядачі схилили голови на знак пошани.",
+  "target": "голови",
+  "gold": "г+олови",
+  "category": "nom-pl",
+  "note": "heads, pl"
+ },
+ {
+  "id": "d012",
+  "text": "Принеси мені, будь ласка, склянку холодної води.",
+  "target": "води",
+  "gold": "вод+и",
+  "category": "gen-sg",
+  "note": "water, gen sg"
+ },
+ {
+  "id": "d013",
+  "text": "У селі вже тиждень немає питної води.",
+  "target": "води",
+  "gold": "вод+и",
+  "category": "gen-sg",
+  "note": "water, gen sg"
+ },
+ {
+  "id": "d014",
+  "text": "Весняні води затопили всі прибережні луки.",
+  "target": "води",
+  "gold": "в+оди",
+  "category": "nom-pl",
+  "note": "waters, pl"
+ },
+ {
+  "id": "d015",
+  "text": "Каламутні води повільно несли повалені стовбури.",
+  "target": "води",
+  "gold": "в+оди",
+  "category": "nom-pl",
+  "note": "waters, pl"
+ },
+ {
+  "id": "d016",
+  "text": "Між селами стоять дві гори, порослі лісом.",
+  "target": "гори",
+  "gold": "гор+и",
+  "category": "numeral",
+  "note": "mountain, gen sg"
+ },
+ {
+  "id": "d017",
+  "text": "Біля самої гори притулилася маленька капличка.",
+  "target": "гори",
+  "gold": "гор+и",
+  "category": "gen-sg",
+  "note": "mountain, gen sg"
+ },
+ {
+  "id": "d018",
+  "text": "Цього літа ми знову поїдемо в гори.",
+  "target": "гори",
+  "gold": "г+ори",
+  "category": "nom-pl",
+  "note": "mountains, pl"
+ },
+ {
+  "id": "d019",
+  "text": "Карпатські гори восени надзвичайно гарні.",
+  "target": "гори",
+  "gold": "г+ори",
+  "category": "nom-pl",
+  "note": "mountains, pl"
+ },
+ {
+  "id": "d020",
+  "text": "Фермер купив ще гектар родючої землі.",
+  "target": "землі",
+  "gold": "земл+і",
+  "category": "gen-sg",
+  "note": "earth/land, gen or dat/loc sg"
+ },
+ {
+  "id": "d021",
+  "text": "Насіння пролежало в землі всю зиму.",
+  "target": "землі",
+  "gold": "земл+і",
+  "category": "gen-sg",
+  "note": "earth/land, gen or dat/loc sg"
+ },
+ {
+  "id": "d022",
+  "text": "Ці родючі землі споконвіку годували людей.",
+  "target": "землі",
+  "gold": "з+емлі",
+  "category": "nom-pl",
+  "note": "lands, pl"
+ },
+ {
+  "id": "d023",
+  "text": "Князь поступово об'єднав усі навколишні землі.",
+  "target": "землі",
+  "gold": "з+емлі",
+  "category": "nom-pl",
+  "note": "lands, pl"
+ },
+ {
+  "id": "d024",
+  "text": "У глибині душі він давно все зрозумів.",
+  "target": "душі",
+  "gold": "душ+і",
+  "category": "gen-sg",
+  "note": "soul, gen or dat/loc sg"
+ },
+ {
+  "id": "d025",
+  "text": "Вона співала щиро, від усієї душі.",
+  "target": "душі",
+  "gold": "душ+і",
+  "category": "gen-sg",
+  "note": "soul, gen or dat/loc sg"
+ },
+ {
+  "id": "d026",
+  "text": "Споріднені душі завжди знайдуть одна одну.",
+  "target": "душі",
+  "gold": "д+уші",
+  "category": "nom-pl",
+  "note": "souls, pl"
+ },
+ {
+  "id": "d027",
+  "text": "За повір'ям, у цю ніч душі предків повертаються.",
+  "target": "душі",
+  "gold": "д+уші",
+  "category": "nom-pl",
+  "note": "souls, pl"
+ },
+ {
+  "id": "d028",
+  "text": "Я чекаю листа від своєї старшої сестри.",
+  "target": "сестри",
+  "gold": "сестр+и",
+  "category": "gen-sg",
+  "note": "sister, gen sg"
+ },
+ {
+  "id": "d029",
+  "text": "Весілля моєї сестри відбудеться в травні.",
+  "target": "сестри",
+  "gold": "сестр+и",
+  "category": "gen-sg",
+  "note": "sister, gen sg"
+ },
+ {
+  "id": "d030",
+  "text": "Обидві її сестри живуть тепер у Львові.",
+  "target": "сестри",
+  "gold": "с+естри",
+  "category": "nom-pl",
+  "note": "sisters, pl"
+ },
+ {
+  "id": "d031",
+  "text": "Медичні сестри чергували біля хворих усю ніч.",
+  "target": "сестри",
+  "gold": "с+естри",
+  "category": "nom-pl",
+  "note": "sisters, pl"
+ },
+ {
+  "id": "d032",
+  "text": "Сумочку літньої жінки знайшли в парку.",
+  "target": "жінки",
+  "gold": "ж+інки",
+  "category": "gen-sg",
+  "note": "woman, gen sg"
+ },
+ {
+  "id": "d033",
+  "text": "До кабінету зайшли дві жінки в чорному.",
+  "target": "жінки",
+  "gold": "ж+інки",
+  "category": "numeral",
+  "note": "woman, gen sg"
+ },
+ {
+  "id": "d034",
+  "text": "Усі жінки нашого відділу отримали квіти.",
+  "target": "жінки",
+  "gold": "жінк+и",
+  "category": "nom-pl",
+  "note": "women, pl"
+ },
+ {
+  "id": "d035",
+  "text": "На лавці біля під'їзду гомоніли жінки.",
+  "target": "жінки",
+  "gold": "жінк+и",
+  "category": "nom-pl",
+  "note": "women, pl"
+ },
+ {
+  "id": "d036",
+  "text": "У портфелі лежали чотири книжки та зошит.",
+  "target": "книжки",
+  "gold": "кн+ижки",
+  "category": "numeral",
+  "note": "book, gen sg"
+ },
+ {
+  "id": "d037",
+  "text": "Сюжет прочитаної книжки ще довго не відпускав мене.",
+  "target": "книжки",
+  "gold": "кн+ижки",
+  "category": "gen-sg",
+  "note": "book, gen sg"
+ },
+ {
+  "id": "d038",
+  "text": "Дитячі книжки стоять на нижній полиці.",
+  "target": "книжки",
+  "gold": "книжк+и",
+  "category": "nom-pl",
+  "note": "books, pl"
+ },
+ {
+  "id": "d039",
+  "text": "Поверни, будь ласка, всі книжки до бібліотеки.",
+  "target": "книжки",
+  "gold": "книжк+и",
+  "category": "nom-pl",
+  "note": "books, pl"
+ },
+ {
+  "id": "d040",
+  "text": "Я дотримуюся зовсім іншої думки щодо реформи.",
+  "target": "думки",
+  "gold": "д+умки",
+  "category": "gen-sg",
+  "note": "opinion/thought, gen sg"
+ },
+ {
+  "id": "d041",
+  "text": "Від самої думки про іспит йому ставало зле.",
+  "target": "думки",
+  "gold": "д+умки",
+  "category": "gen-sg",
+  "note": "opinion/thought, gen sg"
+ },
+ {
+  "id": "d042",
+  "text": "Тривожні думки не давали їй заснути.",
+  "target": "думки",
+  "gold": "думк+и",
+  "category": "nom-pl",
+  "note": "thoughts, pl"
+ },
+ {
+  "id": "d043",
+  "text": "Учасники вільно висловлювали свої думки.",
+  "target": "думки",
+  "gold": "думк+и",
+  "category": "nom-pl",
+  "note": "thoughts, pl"
+ },
+ {
+  "id": "d044",
+  "text": "На погоні в офіцера блищали дві зірки.",
+  "target": "зірки",
+  "gold": "з+ірки",
+  "category": "numeral",
+  "note": "star, gen sg"
+ },
+ {
+  "id": "d045",
+  "text": "Концерт відомої естрадної зірки несподівано скасували.",
+  "target": "зірки",
+  "gold": "з+ірки",
+  "category": "gen-sg",
+  "note": "star, gen sg"
+ },
+ {
+  "id": "d046",
+  "text": "Ясні зірки мерехтіли над сонним селом.",
+  "target": "зірки",
+  "gold": "зірк+и",
+  "category": "nom-pl",
+  "note": "stars, pl"
+ },
+ {
+  "id": "d047",
+  "text": "Ми лежали на траві й рахували зірки.",
+  "target": "зірки",
+  "gold": "зірк+и",
+  "category": "nom-pl",
+  "note": "stars, pl"
+ },
+ {
+  "id": "d048",
+  "text": "З іншої сторони будинку почувся гавкіт.",
+  "target": "сторони",
+  "gold": "сторон+и",
+  "category": "gen-sg",
+  "note": "side, gen sg"
+ },
+ {
+  "id": "d049",
+  "text": "Представник другої сторони на засідання не з'явився.",
+  "target": "сторони",
+  "gold": "сторон+и",
+  "category": "gen-sg",
+  "note": "side, gen sg"
+ },
+ {
+  "id": "d050",
+  "text": "Обидві сторони погодилися на тимчасове перемир'я.",
+  "target": "сторони",
+  "gold": "ст+орони",
+  "category": "nom-pl",
+  "note": "sides, pl"
+ },
+ {
+  "id": "d051",
+  "text": "Мандрівники розійшлися в різні сторони.",
+  "target": "сторони",
+  "gold": "ст+орони",
+  "category": "nom-pl",
+  "note": "sides, pl"
+ },
+ {
+  "id": "d052",
+  "text": "Від старої фортеці залишилися тільки дві стіни.",
+  "target": "стіни",
+  "gold": "стін+и",
+  "category": "numeral",
+  "note": "wall, gen sg"
+ },
+ {
+  "id": "d053",
+  "text": "Картина впала зі стіни посеред ночі.",
+  "target": "стіни",
+  "gold": "стін+и",
+  "category": "gen-sg",
+  "note": "wall, gen sg"
+ },
+ {
+  "id": "d054",
+  "text": "Ми пофарбували стіни у світло-зелений колір.",
+  "target": "стіни",
+  "gold": "ст+іни",
+  "category": "nom-pl",
+  "note": "walls, pl"
+ },
+ {
+  "id": "d055",
+  "text": "Рідні стіни допомагають швидше одужати.",
+  "target": "стіни",
+  "gold": "ст+іни",
+  "category": "nom-pl",
+  "note": "walls, pl"
+ },
+ {
+  "id": "d056",
+  "text": "Під час війни дідусь був ще дитиною.",
+  "target": "війни",
+  "gold": "війн+и",
+  "category": "gen-sg",
+  "note": "war, gen sg"
+ },
+ {
+  "id": "d057",
+  "text": "Наслідки цієї війни відчуватимуться десятиліттями.",
+  "target": "війни",
+  "gold": "війн+и",
+  "category": "gen-sg",
+  "note": "war, gen sg"
+ },
+ {
+  "id": "d058",
+  "text": "Релігійні війни спустошували Європу понад століття.",
+  "target": "війни",
+  "gold": "в+ійни",
+  "category": "nom-pl",
+  "note": "wars, pl"
+ },
+ {
+  "id": "d059",
+  "text": "Історики досліджують війни між грецькими полісами.",
+  "target": "війни",
+  "gold": "в+ійни",
+  "category": "nom-pl",
+  "note": "wars, pl"
+ },
+ {
+  "id": "d060",
+  "text": "Якість товару не завжди залежить від ціни.",
+  "target": "ціни",
+  "gold": "цін+и",
+  "category": "gen-sg",
+  "note": "price, gen sg"
+ },
+ {
+  "id": "d061",
+  "text": "Ми так і не дочекалися зниження ціни.",
+  "target": "ціни",
+  "gold": "цін+и",
+  "category": "gen-sg",
+  "note": "price, gen sg"
+ },
+ {
+  "id": "d062",
+  "text": "Ціни на пальне знову поповзли вгору.",
+  "target": "ціни",
+  "gold": "ц+іни",
+  "category": "nom-pl",
+  "note": "prices, pl"
+ },
+ {
+  "id": "d063",
+  "text": "Перед святами крамниці помітно підняли ціни.",
+  "target": "ціни",
+  "gold": "ц+іни",
+  "category": "nom-pl",
+  "note": "prices, pl"
+ },
+ {
+  "id": "d064",
+  "text": "Лікар оглянув ранку в куточку нижньої губи.",
+  "target": "губи",
+  "gold": "губ+и",
+  "category": "gen-sg",
+  "note": "lip, gen sg"
+ },
+ {
+  "id": "d065",
+  "text": "Крихта прилипла йому до верхньої губи.",
+  "target": "губи",
+  "gold": "губ+и",
+  "category": "gen-sg",
+  "note": "lip, gen sg"
+ },
+ {
+  "id": "d066",
+  "text": "Її губи тремтіли від образи й холоду.",
+  "target": "губи",
+  "gold": "г+уби",
+  "category": "nom-pl",
+  "note": "lips, pl"
+ },
+ {
+  "id": "d067",
+  "text": "Дівчина нафарбувала губи яскравою помадою.",
+  "target": "губи",
+  "gold": "г+уби",
+  "category": "nom-pl",
+  "note": "lips, pl"
+ },
+ {
+  "id": "d068",
+  "text": "Через наше місто протікають дві річки.",
+  "target": "річки",
+  "gold": "р+ічки",
+  "category": "numeral",
+  "note": "river, gen sg"
+ },
+ {
+  "id": "d069",
+  "text": "Глибина цієї річки не перевищує двох метрів.",
+  "target": "річки",
+  "gold": "р+ічки",
+  "category": "gen-sg",
+  "note": "river, gen sg"
+ },
+ {
+  "id": "d070",
+  "text": "Улітку малі річки часто пересихають.",
+  "target": "річки",
+  "gold": "річк+и",
+  "category": "nom-pl",
+  "note": "rivers, pl"
+ },
+ {
+  "id": "d071",
+  "text": "Забруднені річки потребують негайного очищення.",
+  "target": "річки",
+  "gold": "річк+и",
+  "category": "nom-pl",
+  "note": "rivers, pl"
+ },
+ {
+  "id": "d072",
+  "text": "Малюк заснув, не дослухавши казки до кінця.",
+  "target": "казки",
+  "gold": "к+азки",
+  "category": "gen-sg",
+  "note": "fairy tale, gen sg"
+ },
+ {
+  "id": "d073",
+  "text": "Головний герой цієї казки перемагає змія.",
+  "target": "казки",
+  "gold": "к+азки",
+  "category": "gen-sg",
+  "note": "fairy tale, gen sg"
+ },
+ {
+  "id": "d074",
+  "text": "Народні казки вчать дітей добра й чесності.",
+  "target": "казки",
+  "gold": "казк+и",
+  "category": "nom-pl",
+  "note": "fairy tales, pl"
+ },
+ {
+  "id": "d075",
+  "text": "Перед сном донька любить слухати казки.",
+  "target": "казки",
+  "gold": "казк+и",
+  "category": "nom-pl",
+  "note": "fairy tales, pl"
+ },
+ {
+  "id": "d076",
+  "text": "У всьому диктанті вчитель знайшов лише дві помилки.",
+  "target": "помилки",
+  "gold": "пом+илки",
+  "category": "numeral",
+  "note": "mistake, gen sg"
+ },
+ {
+  "id": "d077",
+  "text": "Ніхто не застрахований від випадкової помилки.",
+  "target": "помилки",
+  "gold": "пом+илки",
+  "category": "gen-sg",
+  "note": "mistake, gen sg"
+ },
+ {
+  "id": "d078",
+  "text": "Уважно перевір текст і виправ усі помилки.",
+  "target": "помилки",
+  "gold": "помилк+и",
+  "category": "nom-pl",
+  "note": "mistakes, pl"
+ },
+ {
+  "id": "d079",
+  "text": "Свої помилки треба вміти чесно визнавати.",
+  "target": "помилки",
+  "gold": "помилк+и",
+  "category": "nom-pl",
+  "note": "mistakes, pl"
+ },
+ {
+  "id": "d080",
+  "text": "Слова цієї пісні знає кожна дитина.",
+  "target": "пісні",
+  "gold": "п+існі",
+  "category": "gen-sg",
+  "note": "song, gen or dat/loc sg"
+ },
+ {
+  "id": "d081",
+  "text": "У народній пісні співається про козацьку долю.",
+  "target": "пісні",
+  "gold": "п+існі",
+  "category": "gen-sg",
+  "note": "song, gen or dat/loc sg"
+ },
+ {
+  "id": "d082",
+  "text": "Дівчата співали веселі пісні до пізньої ночі.",
+  "target": "пісні",
+  "gold": "пісн+і",
+  "category": "nom-pl",
+  "note": "songs, pl"
+ },
+ {
+  "id": "d083",
+  "text": "Лемківські пісні вирізняються особливою мелодійністю.",
+  "target": "пісні",
+  "gold": "пісн+і",
+  "category": "nom-pl",
+  "note": "songs, pl"
+ },
+ {
+  "id": "d084",
+  "text": "Дим із сусідньої хати стелився по городу.",
+  "target": "хати",
+  "gold": "х+ати",
+  "category": "gen-sg",
+  "note": "house, gen sg"
+ },
+ {
+  "id": "d085",
+  "text": "Мати вийшла з хати ще вдосвіта.",
+  "target": "хати",
+  "gold": "х+ати",
+  "category": "gen-sg",
+  "note": "house, gen sg"
+ },
+ {
+  "id": "d086",
+  "text": "Білені хати потопали у вишневих садках.",
+  "target": "хати",
+  "gold": "хат+и",
+  "category": "nom-pl",
+  "note": "houses, pl"
+ },
+ {
+  "id": "d087",
+  "text": "Уздовж дороги тягнулися низенькі хати.",
+  "target": "хати",
+  "gold": "хат+и",
+  "category": "nom-pl",
+  "note": "houses, pl"
+ },
+ {
+  "id": "d088",
+  "text": "Напишіть на дошці два слова з апострофом.",
+  "target": "слова",
+  "gold": "сл+ова",
+  "category": "numeral",
+  "note": "word, gen sg"
+ },
+ {
+  "id": "d089",
+  "text": "Він пішов, не сказавши жодного слова.",
+  "target": "слова",
+  "gold": "сл+ова",
+  "category": "gen-sg",
+  "note": "word, gen sg"
+ },
+ {
+  "id": "d090",
+  "text": "Твої слова глибоко запали мені в душу.",
+  "target": "слова",
+  "gold": "слов+а",
+  "category": "nom-pl",
+  "note": "words, pl"
+ },
+ {
+  "id": "d091",
+  "text": "Теплі слова підтримки допомогли їй триматися.",
+  "target": "слова",
+  "gold": "слов+а",
+  "category": "nom-pl",
+  "note": "words, pl"
+ },
+ {
+  "id": "d092",
+  "text": "Мер нашого міста звітував перед громадою.",
+  "target": "міста",
+  "gold": "м+іста",
+  "category": "gen-sg",
+  "note": "city, gen sg"
+ },
+ {
+  "id": "d093",
+  "text": "Ми оселилися на околиці невеликого міста.",
+  "target": "міста",
+  "gold": "м+іста",
+  "category": "gen-sg",
+  "note": "city, gen sg"
+ },
+ {
+  "id": "d094",
+  "text": "Великі міста потерпають від заторів і смогу.",
+  "target": "міста",
+  "gold": "міст+а",
+  "category": "nom-pl",
+  "note": "cities, pl"
+ },
+ {
+  "id": "d095",
+  "text": "Туристи охоче відвідують старовинні міста Поділля.",
+  "target": "міста",
+  "gold": "міст+а",
+  "category": "nom-pl",
+  "note": "cities, pl"
+ },
+ {
+  "id": "d096",
+  "text": "У першому ряду ще є два місця.",
+  "target": "місця",
+  "gold": "м+ісця",
+  "category": "numeral",
+  "note": "place, gen sg"
+ },
+ {
+  "id": "d097",
+  "text": "У переповненому залі не лишилося жодного вільного місця.",
+  "target": "місця",
+  "gold": "м+ісця",
+  "category": "gen-sg",
+  "note": "place, gen sg"
+ },
+ {
+  "id": "d098",
+  "text": "Пасажири швидко зайняли свої місця.",
+  "target": "місця",
+  "gold": "місц+я",
+  "category": "nom-pl",
+  "note": "places, pl"
+ },
+ {
+  "id": "d099",
+  "text": "Ці мальовничі місця ваблять художників.",
+  "target": "місця",
+  "gold": "місц+я",
+  "category": "nom-pl",
+  "note": "places, pl"
+ },
+ {
+  "id": "d100",
+  "text": "Староста нашого села скликав людей на збори.",
+  "target": "села",
+  "gold": "сел+а",
+  "category": "gen-sg",
+  "note": "village, gen sg"
+ },
+ {
+  "id": "d101",
+  "text": "За кілька кілометрів від села починається ліс.",
+  "target": "села",
+  "gold": "сел+а",
+  "category": "gen-sg",
+  "note": "village, gen sg"
+ },
+ {
+  "id": "d102",
+  "text": "Навколишні села залишилися без світла.",
+  "target": "села",
+  "gold": "с+ела",
+  "category": "nom-pl",
+  "note": "villages, pl"
+ },
+ {
+  "id": "d103",
+  "text": "Карпатські села славляться своїми майстрами.",
+  "target": "села",
+  "gold": "с+ела",
+  "category": "nom-pl",
+  "note": "villages, pl"
+ },
+ {
+  "id": "d104",
+  "text": "У моїй кімнаті є два вікна.",
+  "target": "вікна",
+  "gold": "вікн+а",
+  "category": "numeral",
+  "note": "window, gen sg"
+ },
+ {
+  "id": "d105",
+  "text": "Світло з кухонного вікна падало на подвір'я.",
+  "target": "вікна",
+  "gold": "вікн+а",
+  "category": "gen-sg",
+  "note": "window, gen sg"
+ },
+ {
+  "id": "d106",
+  "text": "Перед святом ми помили всі вікна.",
+  "target": "вікна",
+  "gold": "в+ікна",
+  "category": "nom-pl",
+  "note": "windows, pl"
+ },
+ {
+  "id": "d107",
+  "text": "Вікна нової школи виходять на південь.",
+  "target": "вікна",
+  "gold": "в+ікна",
+  "category": "nom-pl",
+  "note": "windows, pl"
+ },
+ {
+  "id": "d108",
+  "text": "Містечко лежить за кілометр від моря.",
+  "target": "моря",
+  "gold": "м+оря",
+  "category": "gen-sg",
+  "note": "sea, gen sg"
+ },
+ {
+  "id": "d109",
+  "text": "Шум нічного моря заколисував відпочивальників.",
+  "target": "моря",
+  "gold": "м+оря",
+  "category": "gen-sg",
+  "note": "sea, gen sg"
+ },
+ {
+  "id": "d110",
+  "text": "Теплі південні моря багаті на корали.",
+  "target": "моря",
+  "gold": "мор+я",
+  "category": "nom-pl",
+  "note": "seas, pl"
+ },
+ {
+  "id": "d111",
+  "text": "Капітан за життя переплив усі моря.",
+  "target": "моря",
+  "gold": "мор+я",
+  "category": "nom-pl",
+  "note": "seas, pl"
+ },
+ {
+  "id": "d112",
+  "text": "Орендар засіяв гречкою два поля.",
+  "target": "поля",
+  "gold": "п+оля",
+  "category": "numeral",
+  "note": "field, gen sg"
+ },
+ {
+  "id": "d113",
+  "text": "Посеред широкого поля росла самотня груша.",
+  "target": "поля",
+  "gold": "п+оля",
+  "category": "gen-sg",
+  "note": "field, gen sg"
+ },
+ {
+  "id": "d114",
+  "text": "Золоті поля пшениці сягали обрію.",
+  "target": "поля",
+  "gold": "пол+я",
+  "category": "nom-pl",
+  "note": "fields, pl"
+ },
+ {
+  "id": "d115",
+  "text": "Трактористи вже зорали всі поля.",
+  "target": "поля",
+  "gold": "пол+я",
+  "category": "nom-pl",
+  "note": "fields, pl"
+ },
+ {
+  "id": "d116",
+  "text": "Температура тіла в дитини знову підскочила.",
+  "target": "тіла",
+  "gold": "т+іла",
+  "category": "gen-sg",
+  "note": "body, gen sg"
+ },
+ {
+  "id": "d117",
+  "text": "Вода становить понад половину маси людського тіла.",
+  "target": "тіла",
+  "gold": "т+іла",
+  "category": "gen-sg",
+  "note": "body, gen sg"
+ },
+ {
+  "id": "d118",
+  "text": "Астрономи спостерігають небесні тіла в телескоп.",
+  "target": "тіла",
+  "gold": "тіл+а",
+  "category": "nom-pl",
+  "note": "bodies, pl"
+ },
+ {
+  "id": "d119",
+  "text": "Засмаглі тіла косарів блищали від поту.",
+  "target": "тіла",
+  "gold": "тіл+а",
+  "category": "nom-pl",
+  "note": "bodies, pl"
+ },
+ {
+  "id": "d120",
+  "text": "Під вікном ростуть два дерева.",
+  "target": "дерева",
+  "gold": "д+ерева",
+  "category": "numeral",
+  "note": "tree / wood, gen sg"
+ },
+ {
+  "id": "d121",
+  "text": "У затінку крислатого дерева відпочивали косарі.",
+  "target": "дерева",
+  "gold": "д+ерева",
+  "category": "gen-sg",
+  "note": "tree / wood, gen sg"
+ },
+ {
+  "id": "d122",
+  "text": "Восени дерева скидають пожовкле листя.",
+  "target": "дерева",
+  "gold": "дер+ева",
+  "category": "nom-pl",
+  "note": "trees, pl"
+ },
+ {
+  "id": "d123",
+  "text": "Уздовж алеї посадили молоді дерева.",
+  "target": "дерева",
+  "gold": "дер+ева",
+  "category": "nom-pl",
+  "note": "trees, pl"
+ },
+ {
+  "id": "d124",
+  "text": "Глибину цього озера досі точно не виміряли.",
+  "target": "озера",
+  "gold": "+озера",
+  "category": "gen-sg",
+  "note": "lake, gen sg"
+ },
+ {
+  "id": "d125",
+  "text": "Ми розклали багаття на березі лісового озера.",
+  "target": "озера",
+  "gold": "+озера",
+  "category": "gen-sg",
+  "note": "lake, gen sg"
+ },
+ {
+  "id": "d126",
+  "text": "Шацькі озера приваблюють тисячі відпочивальників.",
+  "target": "озера",
+  "gold": "оз+ера",
+  "category": "nom-pl",
+  "note": "lakes, pl"
+ },
+ {
+  "id": "d127",
+  "text": "Узимку всі озера скувала крига.",
+  "target": "озера",
+  "gold": "оз+ера",
+  "category": "nom-pl",
+  "note": "lakes, pl"
+ },
+ {
+  "id": "d128",
+  "text": "Професор викладає основи конституційного права.",
+  "target": "права",
+  "gold": "пр+ава",
+  "category": "gen-sg",
+  "note": "right/law, gen sg"
+ },
+ {
+  "id": "d129",
+  "text": "Ніхто не має права читати чужі листи.",
+  "target": "права",
+  "gold": "пр+ава",
+  "category": "gen-sg",
+  "note": "right/law, gen sg"
+ },
+ {
+  "id": "d130",
+  "text": "Права людини мають бути захищені законом.",
+  "target": "права",
+  "gold": "прав+а",
+  "category": "nom-pl",
+  "note": "rights, pl"
+ },
+ {
+  "id": "d131",
+  "text": "Покупець повинен добре знати свої права.",
+  "target": "права",
+  "gold": "прав+а",
+  "category": "nom-pl",
+  "note": "rights, pl"
+ },
+ {
+  "id": "d132",
+  "text": "У метелика з колекції вціліли тільки два крила.",
+  "target": "крила",
+  "gold": "крил+а",
+  "category": "numeral",
+  "note": "wing, gen sg"
+ },
+ {
+  "id": "d133",
+  "text": "Лелека не міг летіти через перелом крила.",
+  "target": "крила",
+  "gold": "крил+а",
+  "category": "gen-sg",
+  "note": "wing, gen sg"
+ },
+ {
+  "id": "d134",
+  "text": "Орел широко розправив могутні крила.",
+  "target": "крила",
+  "gold": "кр+ила",
+  "category": "nom-pl",
+  "note": "wings, pl"
+ },
+ {
+  "id": "d135",
+  "text": "Крила метелика вкриті дрібними лусочками.",
+  "target": "крила",
+  "gold": "кр+ила",
+  "category": "nom-pl",
+  "note": "wings, pl"
+ },
+ {
+  "id": "d136",
+  "text": "Квадратний корінь із від'ємного числа є уявним.",
+  "target": "числа",
+  "gold": "числ+а",
+  "category": "gen-sg",
+  "note": "number/date, gen sg"
+ },
+ {
+  "id": "d137",
+  "text": "Звіт треба подати до п'ятого числа.",
+  "target": "числа",
+  "gold": "числ+а",
+  "category": "gen-sg",
+  "note": "number/date, gen sg"
+ },
+ {
+  "id": "d138",
+  "text": "Прості числа здавна цікавили математиків.",
+  "target": "числа",
+  "gold": "ч+исла",
+  "category": "nom-pl",
+  "note": "numbers, pl"
+ },
+ {
+  "id": "d139",
+  "text": "Першокласники вчаться додавати двоцифрові числа.",
+  "target": "числа",
+  "gold": "ч+исла",
+  "category": "nom-pl",
+  "note": "numbers, pl"
+ },
+ {
+  "id": "d140",
+  "text": "На листівці намальовано два серця.",
+  "target": "серця",
+  "gold": "с+ерця",
+  "category": "numeral",
+  "note": "heart, gen sg"
+ },
+ {
+  "id": "d141",
+  "text": "Я дякую вам від щирого серця.",
+  "target": "серця",
+  "gold": "с+ерця",
+  "category": "gen-sg",
+  "note": "heart, gen sg"
+ },
+ {
+  "id": "d142",
+  "text": "Наші серця сповнені вдячності до захисників.",
+  "target": "серця",
+  "gold": "серц+я",
+  "category": "nom-pl",
+  "note": "hearts, pl"
+ },
+ {
+  "id": "d143",
+  "text": "Виступ юної скрипальки підкорив серця слухачів.",
+  "target": "серця",
+  "gold": "серц+я",
+  "category": "nom-pl",
+  "note": "hearts, pl"
+ },
+ {
+  "id": "d144",
+  "text": "Напередодні свята місто прикрасили гірляндами.",
+  "target": "свята",
+  "gold": "св+ята",
+  "category": "gen-sg",
+  "note": "holiday, gen sg"
+ },
+ {
+  "id": "d145",
+  "text": "Атмосфера справжнього свята панувала в кожній оселі.",
+  "target": "свята",
+  "gold": "св+ята",
+  "category": "gen-sg",
+  "note": "holiday, gen sg"
+ },
+ {
+  "id": "d146",
+  "text": "Різдвяні свята ми проведемо в батьків.",
+  "target": "свята",
+  "gold": "свят+а",
+  "category": "nom-pl",
+  "note": "holidays, pl"
+ },
+ {
+  "id": "d147",
+  "text": "Діти з нетерпінням чекають на свята.",
+  "target": "свята",
+  "gold": "свят+а",
+  "category": "nom-pl",
+  "note": "holidays, pl"
+ },
+ {
+  "id": "d148",
+  "text": "У дитячого самоката є тільки два колеса.",
+  "target": "колеса",
+  "gold": "к+олеса",
+  "category": "numeral",
+  "note": "wheel, gen sg"
+ },
+ {
+  "id": "d149",
+  "text": "Водій відкрутив гайки з пробитого колеса.",
+  "target": "колеса",
+  "gold": "к+олеса",
+  "category": "gen-sg",
+  "note": "wheel, gen sg"
+ },
+ {
+  "id": "d150",
+  "text": "Колеса воза глибоко загрузли в багнюці.",
+  "target": "колеса",
+  "gold": "кол+еса",
+  "category": "nom-pl",
+  "note": "wheels, pl"
+ },
+ {
+  "id": "d151",
+  "text": "Механік поміняв на машині всі колеса.",
+  "target": "колеса",
+  "gold": "кол+еса",
+  "category": "nom-pl",
+  "note": "wheels, pl"
+ },
+ {
+  "id": "d152",
+  "text": "Ти мене зовсім не слухаєш.",
+  "target": "мене",
+  "gold": "мен+е",
+  "category": "pron-free",
+  "note": "free, acc/gen"
+ },
+ {
+  "id": "d153",
+  "text": "Мене звуть Оксана, я ваша нова сусідка.",
+  "target": "мене",
+  "gold": "мен+е",
+  "category": "pron-free",
+  "note": "free, acc/gen"
+ },
+ {
+  "id": "d154",
+  "text": "Приходь до мене в суботу на чай.",
+  "target": "мене",
+  "gold": "м+ене",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d155",
+  "text": "Від мене ти нічого не приховаєш.",
+  "target": "мене",
+  "gold": "м+ене",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d156",
+  "text": "Я тебе давно не бачив.",
+  "target": "тебе",
+  "gold": "теб+е",
+  "category": "pron-free",
+  "note": "free"
+ },
+ {
+  "id": "d157",
+  "text": "Тебе викликає до себе директор.",
+  "target": "тебе",
+  "gold": "теб+е",
+  "category": "pron-free",
+  "note": "free"
+ },
+ {
+  "id": "d158",
+  "text": "Ми всі дуже розраховуємо на тебе.",
+  "target": "тебе",
+  "gold": "т+ебе",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d159",
+  "text": "Без тебе свято буде зовсім не те.",
+  "target": "тебе",
+  "gold": "т+ебе",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d160",
+  "text": "Бережи себе й не застуджуйся.",
+  "target": "себе",
+  "gold": "себ+е",
+  "category": "pron-free",
+  "note": "free"
+ },
+ {
+  "id": "d161",
+  "text": "Він вважає себе найрозумнішим у класі.",
+  "target": "себе",
+  "gold": "себ+е",
+  "category": "pron-free",
+  "note": "free"
+ },
+ {
+  "id": "d162",
+  "text": "Вона запросила нас до себе на гостину.",
+  "target": "себе",
+  "gold": "с+ебе",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d163",
+  "text": "Хлопець узяв усю провину на себе.",
+  "target": "себе",
+  "gold": "с+ебе",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d164",
+  "text": "Того вечора йшов сильний дощ.",
+  "target": "того",
+  "gold": "тог+о",
+  "category": "pron-free",
+  "note": "free gen/acc"
+ },
+ {
+  "id": "d165",
+  "text": "Я й сам того не знаю.",
+  "target": "того",
+  "gold": "тог+о",
+  "category": "pron-free",
+  "note": "free gen/acc"
+ },
+ {
+  "id": "d166",
+  "text": "Було холодно, а до того ж дув вітер.",
+  "target": "того",
+  "gold": "т+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d167",
+  "text": "Після того ми більше не бачилися.",
+  "target": "того",
+  "gold": "т+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d168",
+  "text": "Я цього ніколи тобі не забуду.",
+  "target": "цього",
+  "gold": "цьог+о",
+  "category": "pron-free",
+  "note": "free gen"
+ },
+ {
+  "id": "d169",
+  "text": "Урожай цього року видався щедрим.",
+  "target": "цього",
+  "gold": "цьог+о",
+  "category": "pron-free",
+  "note": "free gen"
+ },
+ {
+  "id": "d170",
+  "text": "Після цього всі мовчки розійшлися.",
+  "target": "цього",
+  "gold": "ць+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d171",
+  "text": "Для цього потрібні час і терпіння.",
+  "target": "цього",
+  "gold": "ць+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d172",
+  "text": "Ішов дощ, тому ми залишилися вдома.",
+  "target": "тому",
+  "gold": "том+у",
+  "category": "pron-free",
+  "note": "free: therefore / dat"
+ },
+ {
+  "id": "d173",
+  "text": "Віддайте квиток тому, хто стоїть біля входу.",
+  "target": "тому",
+  "gold": "том+у",
+  "category": "pron-free",
+  "note": "free: therefore / dat"
+ },
+ {
+  "id": "d174",
+  "text": "Ми зупинилися на тому й розійшлися.",
+  "target": "тому",
+  "gold": "т+ому",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d175",
+  "text": "Уся річ у тому, що грошей немає.",
+  "target": "тому",
+  "gold": "т+ому",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d176",
+  "text": "Цьому хлопцеві варто подякувати окремо.",
+  "target": "цьому",
+  "gold": "цьом+у",
+  "category": "pron-free",
+  "note": "free dative"
+ },
+ {
+  "id": "d177",
+  "text": "Я не надаю цьому жодного значення.",
+  "target": "цьому",
+  "gold": "цьом+у",
+  "category": "pron-free",
+  "note": "free dative"
+ },
+ {
+  "id": "d178",
+  "text": "У цьому немає нічого дивного.",
+  "target": "цьому",
+  "gold": "ць+ому",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d179",
+  "text": "На цьому наші збори оголошую закритими.",
+  "target": "цьому",
+  "gold": "ць+ому",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d180",
+  "text": "Кого ти зустрів сьогодні на базарі?",
+  "target": "кого",
+  "gold": "ког+о",
+  "category": "pron-free",
+  "note": "free gen/acc"
+ },
+ {
+  "id": "d181",
+  "text": "Я не знаю, кого обрали старостою.",
+  "target": "кого",
+  "gold": "ког+о",
+  "category": "pron-free",
+  "note": "free gen/acc"
+ },
+ {
+  "id": "d182",
+  "text": "Від кого ти чув цю новину?",
+  "target": "кого",
+  "gold": "к+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d183",
+  "text": "Для кого ти так старанно вбираєшся?",
+  "target": "кого",
+  "gold": "к+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d184",
+  "text": "Чого ти так сумно дивишся?",
+  "target": "чого",
+  "gold": "чог+о",
+  "category": "pron-free",
+  "note": "free: why / gen"
+ },
+ {
+  "id": "d185",
+  "text": "Я не розумію, чого він хоче.",
+  "target": "чого",
+  "gold": "чог+о",
+  "category": "pron-free",
+  "note": "free: why / gen"
+ },
+ {
+  "id": "d186",
+  "text": "До чого тут моя сестра?",
+  "target": "чого",
+  "gold": "ч+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d187",
+  "text": "Від чого залежить смак домашнього хліба?",
+  "target": "чого",
+  "gold": "ч+ого",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d188",
+  "text": "Чому ти не прийшов на репетицію?",
+  "target": "чому",
+  "gold": "чом+у",
+  "category": "pron-free",
+  "note": "why"
+ },
+ {
+  "id": "d189",
+  "text": "Я досі не розумію, чому вони посварилися.",
+  "target": "чому",
+  "gold": "чом+у",
+  "category": "pron-free",
+  "note": "why"
+ },
+ {
+  "id": "d190",
+  "text": "У чому полягає головна складність завдання?",
+  "target": "чому",
+  "gold": "ч+ому",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d191",
+  "text": "На чому ми зупинилися минулого разу?",
+  "target": "чому",
+  "gold": "ч+ому",
+  "category": "pron-prep",
+  "note": "after preposition"
+ },
+ {
+  "id": "d192",
+  "text": "Середньовічний замок височів на крутій скелі.",
+  "target": "замок",
+  "gold": "з+амок",
+  "category": "lexical",
+  "note": "castle"
+ },
+ {
+  "id": "d193",
+  "text": "Екскурсовод повів нас оглядати княжий замок.",
+  "target": "замок",
+  "gold": "з+амок",
+  "category": "lexical",
+  "note": "castle"
+ },
+ {
+  "id": "d194",
+  "text": "Ключ заржавів і не повертався в замок.",
+  "target": "замок",
+  "gold": "зам+ок",
+  "category": "lexical",
+  "note": "lock"
+ },
+ {
+  "id": "d195",
+  "text": "Злодії зламали замок на дверях гаража.",
+  "target": "замок",
+  "gold": "зам+ок",
+  "category": "lexical",
+  "note": "lock"
+ },
+ {
+  "id": "d196",
+  "text": "Чекати результатів аналізу була справжня мука.",
+  "target": "мука",
+  "gold": "м+ука",
+  "category": "lexical",
+  "note": "torment"
+ },
+ {
+  "id": "d197",
+  "text": "Для нього кожен ранковий підйом — нестерпна мука.",
+  "target": "мука",
+  "gold": "м+ука",
+  "category": "lexical",
+  "note": "torment"
+ },
+ {
+  "id": "d198",
+  "text": "Пшенична мука подорожчала на кілька гривень.",
+  "target": "мука",
+  "gold": "мук+а",
+  "category": "lexical",
+  "note": "flour"
+ },
+ {
+  "id": "d199",
+  "text": "Для вареників потрібна просіяна біла мука.",
+  "target": "мука",
+  "gold": "мук+а",
+  "category": "lexical",
+  "note": "flour"
+ },
+ {
+  "id": "d200",
+  "text": "Учитель географії попросив відкрити атлас на сьомій сторінці.",
+  "target": "атлас",
+  "gold": "+атлас",
+  "category": "lexical",
+  "note": "maps atlas"
+ },
+ {
+  "id": "d201",
+  "text": "У рюкзаку лежали підручник і атлас світу.",
+  "target": "атлас",
+  "gold": "+атлас",
+  "category": "lexical",
+  "note": "maps atlas"
+ },
+ {
+  "id": "d202",
+  "text": "Для весільної сукні вона обрала білий атлас.",
+  "target": "атлас",
+  "gold": "атл+ас",
+  "category": "lexical",
+  "note": "satin"
+ },
+ {
+  "id": "d203",
+  "text": "Блискучий атлас м'яко спадав важкими складками.",
+  "target": "атлас",
+  "gold": "атл+ас",
+  "category": "lexical",
+  "note": "satin"
+ },
+ {
+  "id": "d204",
+  "text": "Печінка — орган, здатний до відновлення.",
+  "target": "орган",
+  "gold": "+орган",
+  "category": "lexical",
+  "note": "body / authority"
+ },
+ {
+  "id": "d205",
+  "text": "Верховна Рада — єдиний законодавчий орган України.",
+  "target": "орган",
+  "gold": "+орган",
+  "category": "lexical",
+  "note": "body / authority"
+ },
+ {
+  "id": "d206",
+  "text": "У костелі урочисто зазвучав старовинний орган.",
+  "target": "орган",
+  "gold": "орг+ан",
+  "category": "lexical",
+  "note": "instrument"
+ },
+ {
+  "id": "d207",
+  "text": "Музикант сів за орган і заграв Баха.",
+  "target": "орган",
+  "gold": "орг+ан",
+  "category": "lexical",
+  "note": "instrument"
+ },
+ {
+  "id": "d208",
+  "text": "Не варто брати із собою зайвих речей.",
+  "target": "брати",
+  "gold": "бр+ати",
+  "category": "lexical",
+  "note": "to take"
+ },
+ {
+  "id": "d209",
+  "text": "Мені незручно брати в тебе гроші.",
+  "target": "брати",
+  "gold": "бр+ати",
+  "category": "lexical",
+  "note": "to take"
+ },
+ {
+  "id": "d210",
+  "text": "Мої старші брати служать у війську.",
+  "target": "брати",
+  "gold": "брат+и",
+  "category": "lexical",
+  "note": "brothers"
+ },
+ {
+  "id": "d211",
+  "text": "Увечері брати знову посварилися через комп'ютер.",
+  "target": "брати",
+  "gold": "брат+и",
+  "category": "lexical",
+  "note": "brothers"
+ },
+ {
+  "id": "d212",
+  "text": "Я завжди плачу, коли дивлюся цей фільм.",
+  "target": "плачу",
+  "gold": "пл+ачу",
+  "category": "lexical",
+  "note": "I cry"
+ },
+ {
+  "id": "d213",
+  "text": "Від цибулі я гірко плачу щоразу.",
+  "target": "плачу",
+  "gold": "пл+ачу",
+  "category": "lexical",
+  "note": "I cry"
+ },
+ {
+  "id": "d214",
+  "text": "Сьогодні я плачу за всю компанію.",
+  "target": "плачу",
+  "gold": "плач+у",
+  "category": "lexical",
+  "note": "I pay"
+ },
+ {
+  "id": "d215",
+  "text": "За квартиру я плачу щомісяця десятого числа.",
+  "target": "плачу",
+  "gold": "плач+у",
+  "category": "lexical",
+  "note": "I pay"
+ },
+ {
+  "id": "d216",
+  "text": "Бабуся мала велике господарство та пасіку.",
+  "target": "мала",
+  "gold": "м+ала",
+  "category": "lexical",
+  "note": "she had"
+ },
+ {
+  "id": "d217",
+  "text": "Вона не мала жодного уявлення про це.",
+  "target": "мала",
+  "gold": "м+ала",
+  "category": "lexical",
+  "note": "she had"
+ },
+ {
+  "id": "d218",
+  "text": "Наша кухня зовсім мала, але затишна.",
+  "target": "мала",
+  "gold": "мал+а",
+  "category": "lexical",
+  "note": "small"
+ },
+ {
+  "id": "d219",
+  "text": "Мала дитина не повинна гратися сірниками.",
+  "target": "мала",
+  "gold": "мал+а",
+  "category": "lexical",
+  "note": "small"
+ },
+ {
+  "id": "d220",
+  "text": "Моя прабабуся жила в цьому селі.",
+  "target": "жила",
+  "gold": "жил+а",
+  "category": "lexical",
+  "note": "she lived"
+ },
+ {
+  "id": "d221",
+  "text": "Кілька років вона жила за кордоном.",
+  "target": "жила",
+  "gold": "жил+а",
+  "category": "lexical",
+  "note": "she lived"
+ },
+ {
+  "id": "d222",
+  "text": "На скроні в нього напружено пульсувала жила.",
+  "target": "жила",
+  "gold": "ж+ила",
+  "category": "lexical",
+  "note": "vein"
+ },
+ {
+  "id": "d223",
+  "text": "Глибоко під землею тягнеться багата золота жила.",
+  "target": "жила",
+  "gold": "ж+ила",
+  "category": "lexical",
+  "note": "vein"
+ },
+ {
+  "id": "d224",
+  "text": "Дорога до села пролягала через густий ліс.",
+  "target": "дорога",
+  "gold": "дор+ога",
+  "category": "lexical",
+  "note": "road"
+ },
+ {
+  "id": "d225",
+  "text": "Після дощу ґрунтова дорога стала непроїзною.",
+  "target": "дорога",
+  "gold": "дор+ога",
+  "category": "lexical",
+  "note": "road"
+ },
+ {
+  "id": "d226",
+  "text": "Ця сумка для мене надто дорога.",
+  "target": "дорога",
+  "gold": "дорог+а",
+  "category": "lexical",
+  "note": "expensive / dear"
+ },
+ {
+  "id": "d227",
+  "text": "Кожна хвилина хірурга дуже дорога.",
+  "target": "дорога",
+  "gold": "дорог+а",
+  "category": "lexical",
+  "note": "expensive / dear"
+ },
+ {
+  "id": "d228",
+  "text": "Поет створив яскраві жіночі образи.",
+  "target": "образи",
+  "gold": "+образи",
+  "category": "lexical",
+  "note": "images"
+ },
+ {
+  "id": "d229",
+  "text": "Художні образи роману запам'ятовуються надовго.",
+  "target": "образи",
+  "gold": "+образи",
+  "category": "lexical",
+  "note": "images"
+ },
+ {
+  "id": "d230",
+  "text": "Він не міг більше терпіти образи начальника.",
+  "target": "образи",
+  "gold": "обр+ази",
+  "category": "lexical",
+  "note": "insults"
+ },
+ {
+  "id": "d231",
+  "text": "Вона давно пробачила всі дитячі образи.",
+  "target": "образи",
+  "gold": "обр+ази",
+  "category": "lexical",
+  "note": "insults"
+ },
+ {
+  "id": "d232",
+  "text": "Класична музика допомагає мені зосередитися.",
+  "target": "музика",
+  "gold": "м+узика",
+  "category": "lexical",
+  "note": "music"
+ },
+ {
+  "id": "d233",
+  "text": "З відчиненого вікна лунала тиха музика.",
+  "target": "музика",
+  "gold": "м+узика",
+  "category": "lexical",
+  "note": "music"
+ },
+ {
+  "id": "d234",
+  "text": "Старий сільський музика настроював свою скрипку.",
+  "target": "музика",
+  "gold": "муз+ика",
+  "category": "lexical",
+  "note": "musician, nom sg (masc)"
+ },
+ {
+  "id": "d235",
+  "text": "Бідний музика ходив із бубном по весіллях.",
+  "target": "музика",
+  "gold": "муз+ика",
+  "category": "lexical",
+  "note": "musician, nom sg (masc)"
+ },
+ {
+  "id": "d236",
+  "text": "У нас дуже добра й терпляча вчителька.",
+  "target": "добра",
+  "gold": "д+обра",
+  "category": "lexical",
+  "note": "good, adj fem"
+ },
+ {
+  "id": "d237",
+  "text": "Це справді добра новина для всієї родини.",
+  "target": "добра",
+  "gold": "д+обра",
+  "category": "lexical",
+  "note": "good, adj fem"
+ },
+ {
+  "id": "d238",
+  "text": "Я щиро бажаю вам щастя й добра.",
+  "target": "добра",
+  "gold": "добр+а",
+  "category": "lexical",
+  "note": "gen of добро (good/property)"
+ },
+ {
+  "id": "d239",
+  "text": "Від такого сусіда добра не чекай.",
+  "target": "добра",
+  "gold": "добр+а",
+  "category": "lexical",
+  "note": "gen of добро (good/property)"
+ },
+ {
+  "id": "d240",
+  "text": "Закарпатські вина здобули нагороди на виставці.",
+  "target": "вина",
+  "gold": "в+ина",
+  "category": "lexical",
+  "note": "wines"
+ },
+ {
+  "id": "d241",
+  "text": "Сомельє порадив гостям сухі білі вина.",
+  "target": "вина",
+  "gold": "в+ина",
+  "category": "lexical",
+  "note": "wines"
+ },
+ {
+  "id": "d242",
+  "text": "У цій аварії є і моя вина.",
+  "target": "вина",
+  "gold": "вин+а",
+  "category": "lexical",
+  "note": "guilt"
+ },
+ {
+  "id": "d243",
+  "text": "Вина підсудного поки що не доведена.",
+  "target": "вина",
+  "gold": "вин+а",
+  "category": "lexical",
+  "note": "guilt"
+ },
+ {
+  "id": "d244",
+  "text": "Ми не бачилися вже два роки.",
+  "target": "роки",
+  "gold": "р+оки",
+  "category": "lexical",
+  "note": "years after 2/3/4"
+ },
+ {
+  "id": "d245",
+  "text": "Навчання в магістратурі триває майже два роки.",
+  "target": "роки",
+  "gold": "р+оки",
+  "category": "lexical",
+  "note": "years after 2/3/4"
+ },
+ {
+  "id": "d246",
+  "text": "Студентські роки запам'яталися мені назавжди.",
+  "target": "роки",
+  "gold": "рок+и",
+  "category": "lexical",
+  "note": "years, pl"
+ },
+ {
+  "id": "d247",
+  "text": "Минали роки, а він не повертався.",
+  "target": "роки",
+  "gold": "рок+и",
+  "category": "lexical",
+  "note": "years, pl"
+ },
+ {
+  "id": "d248",
+  "text": "Тут більше нічого додати, все зрозуміло.",
+  "target": "нічого",
+  "gold": "н+ічого",
+  "category": "lexical",
+  "note": "there is nothing to + inf"
+ },
+ {
+  "id": "d249",
+  "text": "Пенсіонерові взимку зовсім нічого робити на дачі.",
+  "target": "нічого",
+  "gold": "н+ічого",
+  "category": "lexical",
+  "note": "there is nothing to + inf"
+ },
+ {
+  "id": "d250",
+  "text": "Я нічого не знаю про цю справу.",
+  "target": "нічого",
+  "gold": "ніч+ого",
+  "category": "lexical",
+  "note": "nothing"
+ },
+ {
+  "id": "d251",
+  "text": "З цієї затії нічого путнього не вийшло.",
+  "target": "нічого",
+  "gold": "ніч+ого",
+  "category": "lexical",
+  "note": "nothing"
+ },
+ {
+  "id": "d252",
+  "text": "Від граду садам завдана велика шкода.",
+  "target": "шкода",
+  "gold": "шк+ода",
+  "category": "lexical",
+  "note": "damage"
+ },
+ {
+  "id": "d253",
+  "text": "Матеріальна шкода від пожежі перевищила мільйон гривень.",
+  "target": "шкода",
+  "gold": "шк+ода",
+  "category": "lexical",
+  "note": "damage"
+ },
+ {
+  "id": "d254",
+  "text": "Як шкода, що ти вже їдеш.",
+  "target": "шкода",
+  "gold": "шкод+а",
+  "category": "lexical",
+  "note": "what a pity"
+ },
+ {
+  "id": "d255",
+  "text": "Мені шкода бездомного цуценяти.",
+  "target": "шкода",
+  "gold": "шкод+а",
+  "category": "lexical",
+  "note": "what a pity"
+ },
+ {
+  "id": "d256",
+  "text": "Сьогодні надворі напрочуд тепло й сонячно.",
+  "target": "тепло",
+  "gold": "т+епло",
+  "category": "lexical",
+  "note": "warmly, adverb"
+ },
+ {
+  "id": "d257",
+  "text": "Одягнися тепло, бо ввечері буде мороз.",
+  "target": "тепло",
+  "gold": "т+епло",
+  "category": "lexical",
+  "note": "warmly, adverb"
+ },
+ {
+  "id": "d258",
+  "text": "Старі вікна погано зберігають тепло.",
+  "target": "тепло",
+  "gold": "тепл+о",
+  "category": "lexical",
+  "note": "warmth, noun"
+ },
+ {
+  "id": "d259",
+  "text": "Від печі по кімнаті розливалося приємне тепло.",
+  "target": "тепло",
+  "gold": "тепл+о",
+  "category": "lexical",
+  "note": "warmth, noun"
+ }
+]

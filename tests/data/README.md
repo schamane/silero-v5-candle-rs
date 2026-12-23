@@ -12,8 +12,18 @@ categories (mobile stress, verb classes, past tense, plural, clitics,
 apostrophe/ґ, loanwords, proper names, homographs). Its non-homograph targets
 match the Wiktionary-derived dictionary; the six homographs intentionally use
 the reading the single-entry dictionary does not store (`атл+ас`, `орг+ан`,
-`брат+и`, `плач+у`, `п+оля`, `жил+а`). Do not use it to tune the four context
+`брат+и`, `плач+у`, `п+оля`, `жил+а`). Do not use it to tune the context
 rules in `src/text/homographs_uk.rs`; report it with `scripts/eval_stress_uk.py`.
+Since 2026-12-23 the rules cover its homographs by design, so it is a regression
+suite for them and no longer a held-out measurement.
+
+`stress_homographs_uk_dev.json` and `stress_homographs_uk_heldout.json` contain
+260 sentences each: 130 readings of Ukrainian homographs (genitive singular versus
+nominative plural, pronouns with and without a preposition, lexical homographs),
+two sentences per reading and file. Use the dev file to work on the rules. Do not
+read the errors of the held-out file while tuning. A language model (Claude Sonnet)
+wrote sentences and gold marks without seeing the rules; no native speaker has
+reviewed them. The gold follows the prescriptive norm, for example `дві рук+и`.
 All stress data here is CC BY-SA 4.0.
 
 ## License

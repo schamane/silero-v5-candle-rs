@@ -27,18 +27,18 @@ fn mykyta_source_accent_keeps_apostrophes_and_punctuation() {
     }
     let model = Silero::load_with_device(&dir, &Device::Cpu)
         .expect("mykyta_v2-Modell lädt")
-        .with_ukrainian_dictionary("об'єкт\t4\nім'я\t4\n")
+        .with_ukrainian_dictionary("його\t4\nоб'єкт\t4\nім'я\t4\n")
         .expect("Wörterbuch wird angehängt");
     let accented = model
         .accent_text("Його   ім'я!\nЦей об'єкт — ось.", "mykyta")
         .expect("Betonung");
-    assert_eq!(accented, "його ім'+я! цей об'+єкт — ось.");
+    assert_eq!(accented, "йог+о ім'+я! цей об'+єкт — ось.");
     #[cfg(feature = "test-util")]
     {
         let prepared = model.prepare("Його ім'я!");
         let filtered: String = prepared.sentence.iter().collect();
         assert_eq!(
-            filtered, "його ім+я!",
+            filtered, "йог+о ім+я!",
             "Synthesefrontend filtert Apostroph, behält aber die Marke"
         );
     }

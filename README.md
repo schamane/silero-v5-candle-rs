@@ -138,14 +138,16 @@ the file is not part of the repo.
 The Ukrainian v5 accentor (`v5_cis_base_nostress`, and `v5_cis_ext` with a
 bundled accentor) also reads an optional `stress_dict.tsv` from the package
 directory, or one attached with `Silero::with_ukrainian_dictionary`. Its
-dictionary and four homograph context rules run before the n-gram heads; explicit
+dictionary and homograph context rules run before the n-gram heads; explicit
 `+` marks win and `load_reference` stays dictionary-free for the Python goldens.
 The dictionary lookup tries a full hyphenated token (for example `абу-дабі`)
 before the separate hyphen parts, so multi-part entries are not shadowed by their
-parts. `його`/`її` before `слова` is not treated as an unambiguous plural cue:
-`немає його слова` keeps the genitive singular dictionary reading. The four
-homograph rules still decide only clear contexts (`замок`, `мука`, `слова`,
-`книжки`).
+parts. The context rules cover four groups: pronouns after a preposition
+(`мен+е`, but `до м+ене`), about 60 nouns whose genitive singular and nominative
+plural share a spelling (`біля рук+и`, `мої р+уки`, `дві рук+и`), lexical
+homographs (`з+амок`/`зам+ок`, `пл+ачу`/`плач+у`), and corrections of wrong
+dictionary readings (`як+а`, `гов+орить`). Without a clear cue the dictionary
+reading stays.
 `StressOptions::skip_clitics` (default `false`) can leave the Ukrainian clitic list
 unmarked; pass it through `Silero::with_stress_options` or the CLI
 `--skip-clitics`. It applies to the Ukrainian n-gram accentor and to
@@ -170,12 +172,24 @@ the Wiktionary dictionary variant `авт+обус` alongside the gold `авто
 
 The scores above are reproducible and pinned by `tests/stress_hard.rs`; the
 held-out evaluation set `tests/data/stress_eval_uk.json` (60 new sentences in ten
-categories, including six homographs not covered by the four context rules) is
-separate and must not be used to tune those rules. On 2026-12-16 it measured
+categories) was held out until 2026-12-23. On 2026-12-16 it measured
 53/60 with the v5 Ukrainian n-gram accentor (`ukr_igor`, no dictionary) and 54/60
 with the dictionary (`mykyta_v2`); all six held-out homographs missed with the
 single-reading dictionary. Dictionary target coverage was 60/60, sentence token
-coverage 80.5% and type coverage 87.4%. Report it with:
+coverage 80.5% and type coverage 87.4%. The current rules score 60/60, but they now
+cover its homographs, so this is a regression score.
+
+The homograph suites `tests/data/stress_homographs_uk_dev.json` and
+`tests/data/stress_homographs_uk_heldout.json` (260 sentences each, `mykyta_v2`
+with dictionary) measured on 2026-12-23:
+
+| Suite | Before | Context rules |
+|---|---:|---:|
+| dev (used for the rules) | 135/260 | 255/260 |
+| held-out | 132/260 | 239/260 |
+
+A language model wrote both suites; no native speaker has reviewed them. Report a
+suite with:
 
 ```sh
 cargo run --release --example accent_suite -- models/silero-v5-cis-base-nostress \
@@ -373,7 +387,7 @@ cargo run --release --bin silero -- \
     --out /tmp/uk-v4.wav -- "Я любл+ю нос+ити в+оду."
 ```
 
-v4_ua has no n-gram accentor. Without a dictionary, put `+` before the stressed
+The v4_ua package has no n-gram accentor of its own. Without a dictionary, put `+` before the stressed
 vowel; the acoustic model otherwise uses its implicit stress. For broader
 coverage, generate the optional Ukrainian word dictionary from the public
 Wiktionary-derived list:
@@ -384,7 +398,18 @@ uv run scripts/export_stress_dict.py --lang uk /tmp/uk-stress-dict.gz \
 ```
 
 When the file exists, `Silero::load` applies it to source words before the v4
-transliteration; explicit `+` marks win. The in-memory/WASM v4 loader
+transliteration; explicit `+` marks win. Words outside the dictionary stay unmarked
+unless the package also holds the Ukrainian accentor (MIT, 9.6 MB). It then stresses
+unknown words with two or more vowels, for `v4_ua`, the hybrid and `mykyta_v2`:
+
+```sh
+cp models/silero-v5-cis-base-nostress/accentor.safetensors \
+    models/silero-v5-cis-base-nostress/ngrams.txt models/mykyta-v2/
+```
+
+On 2,601 frequent words outside the dictionary this raised the correct marks from 20
+to 2,462 (2026-12-23, compared with the lang-uk list, which includes names and
+Russian words). The in-memory/WASM v4 loader
 (`Silero::load_v4_ua_from_parts`, `loadV4`) does not read the dictionary file;
 pass `+` there or attach it with `Silero::with_ukrainian_dictionary` (WASM:
 `loadV4WithDictionary`).
@@ -444,9 +469,9 @@ like for v4_ua; explicit `+` marks win. Generate it with
 `scripts/export_stress_dict.py --lang uk ... models/mykyta-v2/stress_dict.tsv`
 or attach it to an already loaded model with
 `Silero::with_ukrainian_dictionary`. With the generated dictionary the Ukrainian
-hard suite reaches **60/60** (46/60 without a dictionary). Four context rules in
-`src/text/homographs_uk.rs` decide `замок`, `мука`, `слова` and `книжки` only
-with unambiguous cue words; otherwise the dictionary reading stays. `accent_text`
+hard suite reaches **60/60** (46/60 without a dictionary). The context rules in
+`src/text/homographs_uk.rs` and the optional accentor for unknown words work as
+described above. `accent_text`
 returns source-level lower-cased text preserving apostrophes and punctuation,
 while synthesis uses the filtered model alphabet. The parts/WASM API exposes
 `Silero::load_mykyta_v2_from_parts`, `loadV2` and `loadV2WithDictionary`.

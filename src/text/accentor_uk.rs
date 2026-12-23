@@ -13,7 +13,7 @@ use std::path::Path;
 use candle_core::Tensor;
 
 use crate::text::ngram::{Linear, NgramEmbedding, run_mlp, softmax_argmax};
-use crate::text::stress_dict::StressDictionary;
+use crate::text::stress_dict::{StressDictionary, lookup_key, tokenize_for_dictionary};
 use crate::text::tokens::{Token, hyphen_parts, lower_chars, ordinal_positions};
 use crate::{Error, Result};
 
@@ -84,6 +84,16 @@ impl UkrainianAccentor {
             EMBEDDING_DIM,
         )?;
         Self::from_embedding(embedding, &tensors)
+    }
+
+    /// Wie [`UkrainianAccentor::load`]; `None`, wenn beide Dateien fehlen. Fehlt nur
+    /// eine, ist das Paket unvollständig und das Laden schlägt fehl.
+    pub(crate) fn load_optional(dir: &Path) -> Result<Option<Self>> {
+        if dir.join("accentor.safetensors").exists() || dir.join("ngrams.txt").exists() {
+            Self::load(dir).map(Some)
+        } else {
+            Ok(None)
+        }
     }
 
     /// Lädt den Akzentor aus einem safetensors-Puffer und dem `ngrams.txt`-Text.
@@ -186,6 +196,42 @@ impl UkrainianAccentor {
             ));
         }
         output.concat()
+    }
+
+    /// Betont mehrsilbige Wörter, die nach dem Wörterbuch noch keine Marke tragen.
+    ///
+    /// Satzzeichen wie `«»` gehören hier nicht zum Modellwort. Einsilbige Wörter
+    /// bleiben wie im reinen Wörterbuchpfad unmarkiert, damit Präpositionen und
+    /// Pronomen keine zusätzliche Betonung bekommen.
+    pub(crate) fn accent_unknown_words(&self, sentence: &[char], skip_clitics: bool) -> Vec<char> {
+        let options = StressOptions {
+            stress_single_vowel: false,
+            skip_clitics,
+        };
+        let mut output = Vec::with_capacity(sentence.len());
+        for token in tokenize_for_dictionary(sentence) {
+            let word = if token.process && !token.clean.contains(&STRESS_TOKEN) {
+                lookup_key(&token.clean)
+            } else {
+                None
+            };
+            let Some((word, start)) = word else {
+                output.extend(token.raw);
+                continue;
+            };
+            let word: Vec<char> = word.chars().collect();
+            let end = start + word.len();
+            let logits = run_mlp(&self.stress, &self.embedding.word_vector(&word));
+            output.extend_from_slice(&token.raw[..start]);
+            output.extend(apply_prediction_with_lower(
+                &token.raw[start..end],
+                &word,
+                &logits,
+                options,
+            ));
+            output.extend_from_slice(&token.raw[end..]);
+        }
+        output
     }
 }
 

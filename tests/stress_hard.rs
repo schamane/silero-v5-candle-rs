@@ -164,6 +164,59 @@ fn mykyta_hard_suite_keeps_60_of_60_with_dictionary() {
     );
 }
 
+/// Entwicklungssatz der Kontextregeln in `src/text/homographs_uk.rs`.
+#[test]
+fn mykyta_homograph_dev_suite_keeps_255_of_260() {
+    run(
+        "models/mykyta-v2",
+        "stress_homographs_uk_dev.json",
+        "mykyta",
+        255,
+        true,
+    );
+}
+
+/// Unabhängig geschriebene Sätze; Regeln nicht an den Fehlern dieses Satzes ausrichten.
+#[test]
+fn mykyta_homograph_heldout_suite_keeps_239_of_260() {
+    run(
+        "models/mykyta-v2",
+        "stress_homographs_uk_heldout.json",
+        "mykyta",
+        239,
+        true,
+    );
+}
+
+/// Wörter außerhalb des Wörterbuchs betont der optionale n-Gramm-Akzentor;
+/// Einsilber und explizite Marken bleiben unverändert.
+#[test]
+fn mykyta_accentor_fallback_stresses_unknown_words() {
+    if cfg!(debug_assertions) {
+        skip("Test braucht --release (Modelllast)");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/mykyta-v2");
+    for file in ["stress_dict.tsv", "accentor.safetensors", "ngrams.txt"] {
+        if !dir.join(file).is_file() {
+            skip(&format!("{} fehlt", dir.join(file).display()));
+            return;
+        }
+    }
+    let model = Silero::load_with_device(&dir, &Device::Cpu).expect("Modell lädt");
+    let check = |model: &Silero| {
+        let accented = model
+            .accent_text("Я «спрацює» на спрацю+є", "mykyta")
+            .expect("Betonung");
+        assert_eq!(accented, "я «спрац+ює» на спрацю+є");
+    };
+    check(&model);
+    let model = model
+        .with_ukrainian_dictionary("вода\t4\n")
+        .expect("Wörterbuch wird ersetzt");
+    check(&model);
+}
+
 #[test]
 fn uk_v5_hard_suite_keeps_60_of_60_with_attached_dictionary() {
     if cfg!(debug_assertions) {

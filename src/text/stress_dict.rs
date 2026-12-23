@@ -162,11 +162,31 @@ impl StressDictionary {
         position.parse::<usize>().ok()?.checked_sub(1)
     }
 
+    /// Wie [`StressDictionary::stress`], korrigiert aber eine Fehlerklasse des
+    /// ukrainischen Datensatzes: `говорить` steht dort mit Endbetonung wie der
+    /// Infinitiv. Die 3. Person Singular trägt dieselbe Betonung wie die 2.
+    /// Person (`гов+ориш`), und die steht richtig im Wörterbuch.
+    fn stress_uk(&self, word: &str) -> Option<usize> {
+        let position = self.stress(word)?;
+        let second_person = if let Some(stem) = word.strip_suffix("иться") {
+            format!("{stem}ишся")
+        } else if let Some(stem) = word.strip_suffix("ить") {
+            format!("{stem}иш")
+        } else {
+            return Some(position);
+        };
+        Some(
+            self.stress(&second_person)
+                .map_or(position, |sibling| sibling.min(position)),
+        )
+    }
+
     /// Setzt für bekannte ukrainische Wörter `+` vor den betonten Vokal.
     ///
     /// Die Satzzeichen und Bindestriche bleiben unverändert; Wörter mit einer
     /// vorhandenen `+`-Marke werden nicht angefasst. Der Aufrufer führt den Text
     /// danach durch das Textfrontend oder den n-Gramm-Akzentor.
+    #[cfg(test)]
     pub(crate) fn accent_uk(&self, sentence: &[char]) -> Vec<char> {
         self.accent_uk_with_clitics(sentence, false)
     }
@@ -302,23 +322,25 @@ impl StressDictionary {
             output.extend(&token.raw);
             return;
         }
-        let position =
-            if let Some(position) = crate::text::homographs_uk::override_position(tokens, index) {
-                // Die Homograph-Positionen zählen ab dem Wortanfang; führende
-                // Anführungszeichen im Token verschieben die Einfügemarke.
-                let offset = word_bounds(&token.clean).map_or(0, |(start, _)| start);
-                offset + position
-            } else {
-                let Some((lookup, offset)) = lookup_key(&token.clean) else {
-                    output.extend(&token.raw);
-                    return;
-                };
-                let Some(position) = self.stress(&lookup) else {
-                    output.extend(&token.raw);
-                    return;
-                };
-                offset + position
+        let position = if let Some(position) =
+            crate::text::homographs_uk::override_position(tokens, index, &|word| {
+                self.stress(word).is_some()
+            }) {
+            // Die Homograph-Positionen zählen ab dem Wortanfang; führende
+            // Anführungszeichen im Token verschieben die Einfügemarke.
+            let offset = word_bounds(&token.clean).map_or(0, |(start, _)| start);
+            offset + position
+        } else {
+            let Some((lookup, offset)) = lookup_key(&token.clean) else {
+                output.extend(&token.raw);
+                return;
             };
+            let Some(position) = self.stress_uk(&lookup) else {
+                output.extend(&token.raw);
+                return;
+            };
+            offset + position
+        };
         let at = position.min(token.raw.len());
         output.extend_from_slice(&token.raw[..at]);
         output.push('+');
@@ -342,7 +364,7 @@ impl StressDictionary {
 /// `«замок»` und `вода—і` als Wörter erkannt; `-`, Apostrophe, `+`, weiche
 /// Trennstriche und Zero-Width-Spaces bleiben Wortzeichen, damit Komposita,
 /// Marken und unsichtbare Trennzeichen das Wort nicht zerteilen.
-fn tokenize_for_dictionary(sentence: &[char]) -> Vec<Token> {
+pub(crate) fn tokenize_for_dictionary(sentence: &[char]) -> Vec<Token> {
     let mut tokens = Vec::new();
     for token in tokenize_uk(sentence) {
         if !token.process {
@@ -399,7 +421,7 @@ fn is_dictionary_word_char(ch: char) -> bool {
 ///
 /// Typografische Apostrophe werden auf ASCII abgebildet; die Länge bleibt gleich,
 /// damit die Trefferposition auf den Rohtext übertragen werden kann.
-fn lookup_key(clean: &[char]) -> Option<(String, usize)> {
+pub(crate) fn lookup_key(clean: &[char]) -> Option<(String, usize)> {
     let (start, end) = word_bounds(clean)?;
     lookup_key_at(clean, start, end)
 }
@@ -446,6 +468,14 @@ mod tests {
             .collect();
         let got: String = dictionary.accent_uk(&text).into_iter().collect();
         assert_eq!(got, "Старовинний «з+амок», навісний «зам+ок», вод+а—і");
+    }
+
+    #[test]
+    fn third_person_verbs_follow_the_second_person() {
+        let dictionary = parsed_uk("говорить\t6\nговориш\t4\nмовчить\t5\nмовчиш\t5\n");
+        let text: Vec<char> = "говорить мовчить".chars().collect();
+        let got: String = dictionary.accent_uk(&text).into_iter().collect();
+        assert_eq!(got, "гов+орить мовч+ить");
     }
 
     #[test]

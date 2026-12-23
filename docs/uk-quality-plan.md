@@ -189,6 +189,11 @@ Effort: 0.5–1 day. Files: `src/text/accentor_uk.rs`, tests.
   current suite and keeps WASM small, but the held-out set shows the limit:
   all six unseen homographs fall back to the single dictionary reading.
 
+Update 2026-12-23: the rules now cover pronouns after prepositions, about 60
+genitive/plural nouns, lexical homographs and dictionary corrections (SPEC
+R-TTS-47). Held-out homograph suite: 132/260 before, 239/260 after. The n-gram
+accentor is an optional fallback for unknown words in `v4_ua`/`mykyta_v2`.
+
 Acceptance: 60/60 on the Ukrainian hard suite with dictionary; no false
 positives on the normal corpus; rules covered by tests.
 
